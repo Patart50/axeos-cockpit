@@ -6,6 +6,7 @@ Format : [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), versions [Sem
 
 ### Corrigé
 - `--raccourci` ignorait `--port` et `--config` : le raccourci les reprend maintenant (`python3 axeos_cockpit.py --raccourci --port 8033`). Utile quand le port 8090 est déjà pris par un autre logiciel.
+- Windows : la réponse « corps trop grand » (413) arrivait coupée ; le corps est maintenant lu avant la réponse.
 
 ## [0.2.1] — J1 ter, raccourci Linux
 
