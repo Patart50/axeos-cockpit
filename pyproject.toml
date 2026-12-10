@@ -1,0 +1,23 @@
+[project]
+name = "axeos-cockpit"
+version = "0.0.1"
+description = "Cockpit local pour gérer les pools de vos mineurs AxeOS"
+readme = "README.md"
+license = "AGPL-3.0-only"
+requires-python = ">=3.10"
+dependencies = []  # bibliothèque standard uniquement (axeos D-002)
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.6"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.ruff]
+line-length = 110
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S"]
+ignore = ["S101"]  # assert dans les tests
