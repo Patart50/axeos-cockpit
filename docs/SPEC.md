@@ -1,6 +1,6 @@
-# axeos-cockpit — Spécification v0.1
+# axeos-cockpit — Spécification v0.2
 
-État : v0.1 acceptée par Arnaud le 10 déc. 2026 ; J0 à J1 quater fusionnés, J2 (pools et bascule) en relecture. Un seul poste pour l'instant (axeos D-019). Décisions proposées par Claude à confirmer : axeos D-006, D-007, D-009, D-011, D-012, D-013, D-015. Décisions : `DECISIONS.md` (« axeos D-xxx »).
+État : v0.2 proposée le 10 déc. 2026, après l'essai de J2 par Arnaud : ajoute l'historique SQLite, les graphiques, les stats de pool, la meilleure share, les blocs trouvés et la rentabilité (§ 13 à § 18). v0.1 (J0 à J2) livrée et fusionnée ; J3 en relecture. Un seul poste (axeos D-019). Décisions confirmées le 10 déc. 2026 (axeos D-032).
 
 ## 1. Objet
 
@@ -8,7 +8,7 @@ Interface locale pour gérer **les pools de plusieurs mineurs AxeOS** (Bitaxe, N
 
 Version simplifiée d'un cockpit privé pour LuckyMiner LV07 Pro, repartie de zéro : aucun code ni aucune donnée de ce cockpit n'est recopié tel quel.
 
-Hors périmètre v1 : stats des pools externes, historique des shares, blocs trouvés, nœud RPC, merged mining, rentabilité, cours, console de logs, graphique des résolutions, réglages matériels (fréquence, tension, ventilateur).
+Hors périmètre v1 (révisé en v0.2, axeos D-025) : nœud RPC, merged mining, console de logs, graphique des résolutions ASIC, réglages matériels (fréquence, tension, ventilateur). Les stats de pool, l'historique, les blocs trouvés et la rentabilité entrent dans le périmètre (§ 13 à § 18).
 
 ## 2. Utilisateurs
 
@@ -93,11 +93,50 @@ Testé en v1 au minimum sur un LuckyMiner LV07 Pro. Tableau « Testé sur » dan
 
 ## 12. Jalons
 
-- **J0** — spec, décisions, squelette du dépôt, LICENSE AGPL-3.0, CI.
-- **J1** — serveur, sécurité (§ 8), Paramétrage, lecture d'état, Vue d'ensemble en lecture seule.
-- **J1 bis** — Docker, raccourcis de lancement, bouton « Arrêter » (demande d'Arnaud après l'essai de J1).
-- **J1 ter** — raccourci Linux fiable (ouverture du navigateur par `xdg-open`) et journal `--journal` (axeos D-020).
-- **J1 quater** — le raccourci garde `--port` et `--config` (axeos D-021).
-- **J2** — Pools (solo / partagé), onglet par mineur, bascule avec suivi, pool de secours.
-- **J3** — regroupement par asset, bascule groupée, import/export JSON, À propos et soutien.
-- **J4** — relecture, README (installation, compatibilité, sécurité), v1.0.0.
+- **J0 à J2** — livrés (v0.3.0) : serveur, sécurité, paramétrage, Docker, raccourcis, bouton Arrêter, pools Solo / Partagé, onglet par mineur, bascule, pool de secours.
+- **J3** — historique SQLite et graphiques (§ 13, § 14), cumul par pool dans la Vue d'ensemble (§ 15).
+- **J4** — stats de pool (§ 16).
+- **J5** — flux de logs du mineur, meilleure share et blocs trouvés (§ 17).
+- **J6** — rentabilité (§ 18).
+- **J7** — bascule groupée, import/export JSON des pools, page « À propos et limites » avec auteur, soutien, adresses de don et QR codes.
+- **J8** — relecture, README, v1.0.0.
+
+## 13. Historique (SQLite)
+
+- Base `axeos-cockpit.db` à côté de `config.json` (volume `/data` sous Docker), module `sqlite3` de Python : aucune dépendance (axeos D-026).
+- Un échantillon par mineur et par minute : hashrate, températures (puce, VR), puissance, tension, shares acceptées et rejetées, meilleure share de la session, pool détecté (principal ou secours utilisé).
+- Conservation (choix d'Arnaud) : 30 jours au détail minute, puis agrégé à l'heure (moyenne, min, max) pendant un an ; purge au-delà. Les blocs trouvés ne sont jamais purgés.
+- Un mineur retiré garde son historique jusqu'à la purge ; « Effacer l'historique » proposé au retrait.
+
+## 14. Graphiques (onglet de chaque mineur)
+
+- Quatre courbes (choix d'Arnaud) : hashrate ; températures ; puissance et efficacité (J/TH) ; shares acceptées, rejetées et meilleure share.
+- Périodes : 1 h, 24 h, 7 j, 30 j, 1 an. Changement de pool marqué sur l'axe du temps.
+- Dessinées en SVG par la page, sans bibliothèque (axeos D-027) ; chaque graphique a son résumé texte et un tableau des valeurs accessible au clavier et aux lecteurs d'écran.
+
+## 15. Cumul par pool (Vue d'ensemble)
+
+- Les mineurs sont regroupés par pool réellement utilisé (axeos D-028) : par groupe, nombre de mineurs, hashrate total, puissance totale, efficacité moyenne (W ÷ TH/s), shares cumulées, meilleure share, et graphique du hashrate cumulé.
+- Un mineur dont le pool n'est pas dans la liste est rangé dans « Pool inconnu » ; un mineur hors ligne compte pour 0.
+
+## 16. Stats de pool
+
+- Chaque fiche de pool peut recevoir une **URL de stats** et un **format** (axeos D-029). Formats intégrés au départ : CKPool, Public-Pool, Miningcore, Offchain. Pour un autre pool : « Autre (affichage brut) », qui affiche les valeurs numériques du JSON telles quelles.
+- L'URL se trouve avec les outils du navigateur : sur la page de stats du pool, F12 → onglet Réseau (Network) → filtre « Fetch/XHR » → recharger → la requête qui renvoie un JSON avec son adresse. Guide pas à pas dans l'onglet Pools et le README.
+- Un format non reconnu fait l'objet d'une issue GitHub (modèle « Nouveau format de stats de pool » avec un exemple de JSON anonymisé) ; il est intégré au fil des versions.
+- Appel réseau vers Internet, le premier du cockpit : uniquement pour les pools où l'utilisateur a saisi une URL, signalé dans la fiche, toutes les 60 s au plus, côté serveur, sans rien d'autre que ce que l'URL contient (axeos D-030). Les stats sont par compte : plusieurs mineurs sur le même pool y sont déjà cumulés.
+
+## 17. Meilleure share et blocs trouvés
+
+- Le serveur se connecte au flux de logs de chaque mineur (`ws://<mineur>/api/ws`) avec un client WebSocket écrit en bibliothèque standard (axeos D-031). Il en lit la difficulté réseau (champ nbits de `mining.notify`), la hauteur du bloc (coinbase, BIP34), les shares soumises et les réponses du pool.
+- Meilleure share sur 24 h et record par mineur et par pool, comparés à la difficulté réseau.
+- Blocs trouvés, fusionnés sans doublon (même pool, même hauteur) : share ≥ difficulté réseau, annonce du pool (« Block N solved by … »), compteur `blockFound` d'AxeOS, API Miningcore quand elle existe. Chaque bloc garde le nom du pool et l'heure, et n'est jamais purgé.
+- Un mineur dont le firmware n'a pas `/api/ws` garde la meilleure share de session lue sur `/api/system/info`.
+
+## 18. Rentabilité
+
+- Réglages : prix du kWh (€), puissance fixe ajoutée (alimentation, switch…).
+- Énergie consommée calculée depuis l'historique (puissance × temps), par pool et par jour.
+- Cours de l'asset en euros : service public de cours (CoinPaprika, comme le cockpit d'origine), **désactivé par défaut**, à activer dans les réglages, signalé, cache 5 min ; seul l'identifiant de l'asset est envoyé.
+- Montants en `Decimal`, jamais en `float` (principe du programme).
+- Espérance de bloc pour un pool solo : temps moyen = difficulté réseau × 2³² ÷ hashrate, probabilité sur 24 h et 30 j, avec un rappel que l'écart réel peut être très grand.

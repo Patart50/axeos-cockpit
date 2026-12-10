@@ -2,7 +2,7 @@
 
 Cockpit local pour gérer les pools de vos mineurs AxeOS (Bitaxe, NerdQaxe, LuckyMiner et autres firmwares dérivés d'ESP-Miner) depuis une seule page : plusieurs mineurs, pools solo ou partagés, pool de secours, bascule en un clic.
 
-> **État : en développement (v0.3.0).** Mineurs, pools solo ou partagés, bascule et pool de secours fonctionnent. Prochaine étape : bascule groupée, import/export, page « À propos ». Feuille de route : [`docs/SPEC.md`](docs/SPEC.md), § 12.
+> **État : en développement (v0.4.0).** Mineurs, pools solo ou partagés, bascule, pool de secours, historique et graphiques fonctionnent. Prochaines étapes : stats de pool, meilleure share et blocs, rentabilité. Feuille de route : [`docs/SPEC.md`](docs/SPEC.md), § 12.
 
 ## Ce que fera la v1
 
