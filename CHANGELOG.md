@@ -2,6 +2,18 @@
 
 Format : [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), versions [SemVer](https://semver.org/lang/fr/).
 
+## [0.4.1] — Design cockpit
+
+### Modifié
+- Nouvelle identité visuelle reprise du cockpit LV07 d'origine : fond sombre quadrillé, accents néon, chiffres en chasse fixe. Thème « cockpit » par défaut, thème clair au choix.
+- Chaque mineur a une carte vivante : jauge de hashrate à aiguille, anneaux de température (puce, seconde puce, régulateur), barre de puissance, ventilateur qui tourne selon sa vitesse, point « en ligne » qui pulse, « lu il y a N s » qui avance chaque seconde. Les valeurs glissent vers leur nouvelle valeur au lieu de sauter.
+- La même carte, en grand, en tête de l'onglet de chaque mineur.
+- Groupes de la Vue d'ensemble bordés de la couleur de l'asset (BTC orange, BCH vert, DGB cyan).
+- Mouvement réduit (`prefers-reduced-motion`) : aucune animation.
+
+### Ajouté
+- Lecture du ventilateur (% et tr/min), de la fréquence, de la seconde puce, de la tension et du courant d'entrée, de la puissance maximale et du hashrate moyen.
+
 ## [0.4.0] — J3, historique et graphiques
 
 ### Ajouté

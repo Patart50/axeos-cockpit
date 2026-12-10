@@ -35,6 +35,8 @@ def test_normalize_adds_history_fields():
     from tests.conftest import load_fixture
     n = ac.normalize_info(load_fixture("system_info_lv07_pro.json"))
     assert n["vr_temp_c"] == 48 and n["best_session_diff"] == 12e6 and n["best_diff"] == pytest.approx(1.47e9)
+    assert n["fan_pct"] == 40 and n["fan_rpm"] == 5553 and n["freq_mhz"] == 725 and n["temp2_c"] == 60.25
+    assert n["vin_v"] == pytest.approx(11.6875) and n["iin_a"] == pytest.approx(17.9375) and n["max_power_w"] == 80
 
 
 def test_one_sample_per_minute_and_deltas(hist):

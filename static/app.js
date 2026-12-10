@@ -2,11 +2,12 @@
 // Licence AGPL-3.0. Créé par Arnaud (Patart50).
 
 import { lineChart } from './charts.js';
+import { gauge, ring, bar, fan, num } from './live.js';
 
 const TOKEN = document.querySelector('meta[name="cockpit-token"]').content;
 const REFRESH_MS = 5000;
-const THEMES = ['auto', 'light', 'dark'];
-const THEME_LABELS = { auto: 'auto', light: 'clair', dark: 'sombre' };
+const THEMES = ['dark', 'light'];
+const THEME_LABELS = { light: 'clair', dark: 'cockpit' };
 const THEME_KEY = 'axeos-cockpit:theme';
 const MODE_LABELS = { solo: 'Solo', partage: 'Partagé' };
 const MODE_HELP = {
@@ -147,15 +148,14 @@ function modeBadge(mode) {
 function readTheme() {
   try {
     const t = localStorage.getItem(THEME_KEY);
-    return THEMES.includes(t) ? t : 'auto';
+    return THEMES.includes(t) ? t : 'dark';
   } catch {
-    return 'auto';
+    return 'dark';
   }
 }
 
 function applyTheme(t) {
-  if (t === 'auto') document.documentElement.removeAttribute('data-theme');
-  else document.documentElement.setAttribute('data-theme', t);
+  document.documentElement.setAttribute('data-theme', t);
   $('theme-toggle').textContent = `Thème : ${THEME_LABELS[t]}`;
   $('theme-toggle').setAttribute('aria-label', `Thème : ${THEME_LABELS[t]}. Changer de thème`);
 }
@@ -266,25 +266,91 @@ function currentLines(m) {
   ];
 }
 
-// ---------- vue d'ensemble ----------
-function renderCard(m, now) {
-  const st = m.status;
-  const info = st && st.info;
-  const model = info ? [info.model, info.asic_model].filter(Boolean).join(' · ') : '';
-  return h('article', { class: 'panel card', 'aria-labelledby': `card-${m.id}` },
-    h('div', { class: 'card-head' },
-      h('div', {},
-        h('h3', { id: `card-${m.id}` }, h('button', { class: 'linklike', type: 'button', onclick: () => selectTab(`tab-m-${m.id}`, true) }, m.name)),
-        h('p', { class: 'muted' }, [m.host, model].filter(Boolean).join(' — '))),
-      statusPill(st)),
-    info ? h('dl', { class: 'metrics' },
-      h('div', { class: 'metric' }, h('dt', {}, 'Hashrate'), h('dd', {}, fmtHashrate(info.hashrate_ghs))),
-      h('div', { class: 'metric' }, h('dt', {}, 'Shares OK / rej.'),
-        h('dd', {}, `${info.shares_accepted ?? '—'} / ${info.shares_rejected ?? '—'}`)),
-      h('div', { class: 'metric' }, h('dt', {}, 'Allumé depuis'), h('dd', {}, fmtUptime(info.uptime_s)))) : null,
-    info ? h('dl', { class: 'pool-lines' }, currentLines(m)) : null,
-    switchLine(m.switch),
-    st && !st.online ? h('p', { class: 'error' }, `${st.error} — dernière réponse : ${fmtAgo(st.last_ok_at, now)}.`) : null);
+// ---------- carte vivante d'un mineur (Vue d'ensemble et en-tête de son onglet) ----------
+// Créée une fois par mineur, puis mise à jour sur place : aiguille, anneaux et chiffres glissent.
+let clockOffset = 0;   // écart entre l'horloge du serveur et celle du navigateur
+
+const hrFmt = (ghs, scale = ghs) => (scale >= 1000 ? [nf2.format(ghs / 1000), 'TH/s'] : [nf0.format(ghs), 'GH/s']);
+
+function liveCard(m, big = false) {
+  const g = gauge(hrFmt);
+  const rings = [ring('Puce', 'c1'), ring('Puce 2', 'c2'), ring('Régulateur', 'c3')];
+  const power = bar((v, max) => `${nf1.format(v)} W / ${nf0.format(max)} W`);
+  const fn = fan();
+  const eff = h('span', { class: 'badge badge-glow mono' }, '— J/TH');
+  const acc = num((v) => nf0.format(v));
+  const rej = num((v) => nf0.format(v));
+  const best = h('span', { class: 'mono' }, '—');
+  const uptime = h('span', { class: 'mono' }, '—');
+  const freq = h('span', { class: 'mono' }, '—');
+  const age = h('span', { class: 'age mono' }, '');
+  const pill = h('span', { class: 'pill pill-wait' }, 'En attente');
+  const meta = h('p', { class: 'muted card-meta' });
+  const title = h(big ? 'h2' : 'h3', { id: `${big ? 'head' : 'card'}-${m.id}` });
+  const pools = h('dl', { class: 'pool-lines' });
+  const extra = h('div', { class: 'card-extra' });
+  const stat = (label, value) => h('div', { class: 'stat' }, h('span', { class: 'stat-label' }, label), value);
+  const root = h('article', { class: `panel card live${big ? ' big' : ''}`, 'aria-labelledby': title.id },
+    h('div', { class: 'card-head' }, h('div', {}, title, meta), h('div', { class: 'head-right' }, age, pill)),
+    h('div', { class: 'instruments' },
+      h('div', { class: 'instrument gauge-box' }, g.el, eff),
+      h('div', { class: 'instrument rings' }, rings.map((r) => r.el))),
+    h('div', { class: 'energy' }, power.el, fn.el),
+    h('div', { class: 'stats' },
+      stat('Shares OK / rej.', h('span', {}, acc.el, ' / ', h('span', { class: 'rej' }, rej.el))),
+      stat('Meilleure share', best), stat('Allumé depuis', uptime), stat('Fréquence', freq)),
+    pools, extra);
+  let checkedAt = null;
+
+  return {
+    root,
+    update(miner) {
+      const st = miner.status;
+      const info = st && st.info;
+      const online = Boolean(st && st.online);
+      fill(title, big ? miner.name : h('button', { class: 'linklike', type: 'button', onclick: () => selectTab(`tab-m-${miner.id}`, true) }, miner.name));
+      meta.textContent = [miner.host, big ? `worker ${miner.worker}` : null,
+        info && [info.model, info.asic_model].filter(Boolean).join(' · '), big && info && info.version && `firmware ${info.version}`]
+        .filter(Boolean).join(' — ');
+      pill.className = `pill ${!st ? 'pill-wait' : online ? 'pill-ok live-dot' : 'pill-off'}`;
+      pill.textContent = !st ? 'En attente' : online ? 'En ligne' : 'Hors ligne';
+      root.classList.toggle('offline', Boolean(st) && !online);
+      checkedAt = online ? st.checked_at : null;
+      const hr = online && info ? info.hashrate_ghs : null;
+      g.set(hr, info ? info.avg_hashrate_ghs : null);
+      eff.textContent = hr && info.power_w ? `${nf1.format(info.power_w / (hr / 1000))} J/TH` : '— J/TH';
+      rings[0].set(online && info ? info.temp_c : null);
+      rings[1].set(online && info && info.temp2_c ? info.temp2_c : null);
+      rings[2].set(online && info ? info.vr_temp_c : null);
+      rings[0].el.hidden = false;
+      power.set(online && info ? info.power_w : null, info ? info.max_power_w : null);
+      fn.set(info ? info.fan_pct : null, info ? info.fan_rpm : null, online);
+      acc.set(info ? info.shares_accepted : null);
+      rej.set(info ? info.shares_rejected : null);
+      best.textContent = info ? fmtDiff(info.best_session_diff) : '—';
+      uptime.textContent = info ? fmtUptime(info.uptime_s) : '—';
+      freq.textContent = info && info.freq_mhz ? `${nf0.format(info.freq_mhz)} MHz` : '—';
+      if (!big) fill(pools, info ? currentLines(miner) : []);   // en grand, le bloc « Pools actuels » s'en charge
+      fill(extra, switchLine(miner.switch),
+        st && !online ? h('p', { class: 'error' }, `${st.error} — dernière réponse : ${fmtAgo(st.last_ok_at, Date.now() / 1000 - clockOffset)}.`) : null);
+      this.tick();
+    },
+    tick() {
+      age.textContent = checkedAt ? `lu il y a ${Math.max(0, Math.round(Date.now() / 1000 - clockOffset - checkedAt))} s` : '';
+    },
+  };
+}
+
+const overviewCards = new Map();   // mineur -> carte vivante
+
+function cardFor(m) {
+  let c = overviewCards.get(m.id);
+  if (!c) {
+    c = liveCard(m);
+    overviewCards.set(m.id, c);
+  }
+  c.update(m);
+  return c.root;
 }
 
 function switchLine(sw) {
@@ -341,35 +407,69 @@ function groupChart(g) {
   return entry.node;
 }
 
-function renderGroup(g, now) {
+const groupHeads = new Map();   // pool -> en-tête vivant du groupe
+
+function groupHead(g) {
+  let gh = groupHeads.get(g.key);
+  if (!gh) {
+    const id = `group-${g.key}`;
+    const n = {
+      online: h('span', { class: 'mono' }, '—'),
+      hr: num((v) => hrFmt(v).join(' ')),
+      watts: num((v) => `${nf1.format(v)} W`),
+      eff: h('span', { class: 'mono' }, '—'),
+      shares: num((v) => nf0.format(v)),
+      rej: num((v) => nf0.format(v)),
+      best: h('span', { class: 'mono' }, '—'),
+    };
+    const metric = (label, value, cls = '') => h('div', { class: `metric ${cls}` }, h('dt', {}, label), h('dd', {}, value));
+    const title = h('div', { class: 'group-title' });
+    const root = h('section', { class: 'group', 'aria-labelledby': id },
+      h('div', { class: 'panel group-head' },
+        title,
+        h('dl', { class: 'metrics group-metrics' },
+          metric('Mineurs en ligne', n.online), metric('Hashrate total', n.hr.el, 'hot'), metric('Puissance', n.watts.el),
+          metric('Efficacité', n.eff), metric('Shares OK / rej.', h('span', {}, n.shares.el, ' / ', h('span', { class: 'rej' }, n.rej.el))),
+          metric('Meilleure share', n.best)),
+        groupChart(g)),
+      h('div', { class: 'cards' }));
+    gh = { root, title, n, id, cards: root.lastChild };
+    groupHeads.set(g.key, gh);
+  }
   const t = groupTotals(g);
   const th = t.ghs / 1000;
-  const id = `group-${g.key}`;
-  return h('section', { class: 'group', 'aria-labelledby': id },
-    h('div', { class: 'panel group-head' },
-      h('div', { class: 'group-title' },
-        h('h2', { id }, g.pool ? g.pool.name : 'Pool inconnu'),
-        g.pool ? [' ', modeBadge(g.pool.mode), ' ', h('span', { class: 'badge' }, g.pool.coin)] : null,
-        h('p', { class: 'muted' }, g.pool ? `${g.pool.host}:${g.pool.port}` : 'Mineurs dont le pool n\'est pas dans la liste (onglet Pools).')),
-      h('dl', { class: 'metrics group-metrics' },
-        h('div', { class: 'metric' }, h('dt', {}, 'Mineurs en ligne'), h('dd', {}, `${t.online} / ${g.miners.length}`)),
-        h('div', { class: 'metric' }, h('dt', {}, 'Hashrate total'), h('dd', {}, fmtHashrate(t.ghs))),
-        h('div', { class: 'metric' }, h('dt', {}, 'Puissance'), h('dd', {}, t.watts ? `${nf1.format(t.watts)} W` : '—')),
-        h('div', { class: 'metric' }, h('dt', {}, 'Efficacité'), h('dd', {}, t.watts && th ? `${nf1.format(t.watts / th)} J/TH` : '—')),
-        h('div', { class: 'metric' }, h('dt', {}, 'Shares OK / rej.'), h('dd', {}, `${nf0.format(t.acc)} / ${nf0.format(t.rej)}`)),
-        h('div', { class: 'metric' }, h('dt', {}, 'Meilleure share'), h('dd', {}, fmtDiff(t.best)))),
-      groupChart(g)),
-    h('div', { class: 'cards' }, g.miners.map((m) => renderCard(m, now))));
+  fill(gh.title,
+    h('h2', { id: gh.id }, g.pool ? g.pool.name : 'Pool inconnu'),
+    g.pool ? [' ', modeBadge(g.pool.mode), ' ', h('span', { class: 'badge' }, g.pool.coin)] : null,
+    h('p', { class: 'muted' }, g.pool ? `${g.pool.host}:${g.pool.port}` : 'Mineurs dont le pool n\'est pas dans la liste (onglet Pools).'));
+  gh.root.style.setProperty('--group', coinColor(g.pool && g.pool.coin));
+  gh.n.online.textContent = `${t.online} / ${g.miners.length}`;
+  gh.n.hr.set(t.ghs);
+  gh.n.watts.set(t.watts || null);
+  gh.n.eff.textContent = t.watts && th ? `${nf1.format(t.watts / th)} J/TH` : '—';
+  gh.n.shares.set(t.acc);
+  gh.n.rej.set(t.rej);
+  gh.n.best.textContent = fmtDiff(t.best);
+  groupChart(g);
+  fill(gh.cards, g.miners.map((m) => cardFor(m)));
+  return gh.root;
+}
+
+// Couleur d'accent d'un groupe selon l'asset, comme les thèmes de pool du cockpit d'origine.
+function coinColor(coin) {
+  return ({ BTC: 'var(--amber)', BCH: 'var(--emerald)', DGB: 'var(--cyan)' })[coin] || 'var(--purple)';
 }
 
 function renderOverview() {
-  const { miners, now } = state.data;
+  const { miners } = state.data;
   $('overview-empty').classList.toggle('hidden', miners.length > 0);
-  fill($('cards'), groupsOf(miners).map((g) => renderGroup(g, now)));
+  for (const id of [...overviewCards.keys()]) if (!miners.some((m) => m.id === id)) overviewCards.delete(id);
+  fill($('cards'), groupsOf(miners).map((g) => groupHead(g)));
 }
 
 // ---------- onglet d'un mineur ----------
 let minerFormKey = null;
+let headCard = null;
 
 function currentMinerId() {
   const t = document.getElementById(state.tab);
@@ -380,10 +480,11 @@ function renderMinerPanel(force = false) {
   const m = minerById(currentMinerId());
   if (!m) return;
   const info = m.status && m.status.info;
-  const model = info ? [info.model, info.asic_model, info.version && `firmware ${info.version}`].filter(Boolean).join(' · ') : '';
-  fill($('miner-head'), 
-    h('div', {}, h('h2', {}, m.name), h('p', { class: 'muted' }, [m.host, `worker ${m.worker}`, model].filter(Boolean).join(' — '))),
-    h('div', { class: 'head-right' }, statusPill(m.status), info ? h('span', { class: 'muted' }, fmtHashrate(info.hashrate_ghs)) : null));
+  if (!headCard || headCard.id !== m.id) {
+    headCard = { id: m.id, card: liveCard(m, true) };
+    fill($('miner-head'), headCard.card.root);
+  }
+  headCard.card.update(m);
   fill($('miner-current'), ...(info ? currentLines(m) : [h('p', { class: 'muted' }, 'En attente de la première lecture du mineur…')]));
   renderImport(m);
   renderSwitchStatus(m);
@@ -861,6 +962,7 @@ async function refresh() {
     setConn(false, `Le serveur du cockpit ne répond pas (${err.message}). Est-il toujours lancé ?`);
     return;
   }
+  clockOffset = Date.now() / 1000 - state.data.now;
   $('app-version').textContent = `v${state.data.version}`;
   $('btn-stop').classList.toggle('hidden', !state.data.can_shutdown);
   if (state.firstLoad && !state.data.miners.length) state.tab = 'tab-setup';
@@ -876,3 +978,8 @@ applyTheme(readTheme());
 resetPoolForm();
 refresh();
 refreshTimer = setInterval(refresh, REFRESH_MS);
+// « lu il y a N s » avance chaque seconde : on voit que le cockpit suit les mineurs en direct.
+setInterval(() => {
+  for (const c of overviewCards.values()) c.tick();
+  if (headCard) headCard.card.tick();
+}, 1000);

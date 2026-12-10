@@ -34,7 +34,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
-__version__ = "0.4.0"
+__version__ = "0.4.1"
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8090
@@ -483,6 +483,15 @@ def normalize_info(info: dict) -> dict:
         "power_w": _num(info.get("power")),
         "temp_c": _num(info.get("temp")),
         "vr_temp_c": _num(info.get("vrTemp")),
+        "temp2_c": _num(info.get("temp2")) if _num(info.get("temp2")) else None,
+        "avg_hashrate_ghs": _num(info.get("avgHashRate")),
+        "freq_mhz": _num(info.get("frequency")),
+        "core_mv": _num(info.get("coreVoltageActual") or info.get("coreVoltage")),
+        "vin_v": (lambda v: v / 1000 if v and v > 100 else v)(_num(info.get("voltage"))),
+        "iin_a": (lambda v: v / 1000 if v and v > 100 else v)(_num(info.get("current"))),
+        "max_power_w": _num(info.get("maxPower")),
+        "fan_pct": _num(info.get("fanspeed")),
+        "fan_rpm": _int(info.get("fanrpm")),
         "best_session_diff": parse_diff(info.get("bestSessionDiff")),
         "best_diff": parse_diff(info.get("bestDiff")),
         "primary": {
