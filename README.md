@@ -7,7 +7,8 @@ Cockpit local pour gérer les pools de vos mineurs AxeOS (Bitaxe, NerdQaxe, Luck
 ## Ce que fera la v1
 
 - **Paramétrage** : vous déclarez vos mineurs par leur adresse IP, l'outil les teste.
-- **Vue d'ensemble** : tous vos mineurs, regroupés par asset (BTC, BCH, DGB…), avec leur pool actuel.
+- **Vue d'ensemble** : consommation électrique du parc et de chaque mineur (puissance, énergie, coût au prix du kWh saisi), puis tous vos mineurs regroupés par pool, avec leurs instruments en direct.
+- **Cumul** : hashrate, puissance, shares, énergie et coût additionnés pour tout le parc, par asset et par pool.
 - **Un onglet par mineur** : choix du pool principal et du pool de secours, puis application (le mineur redémarre).
 - **Pools solo ou partagés** : en solo, le compte doit être une adresse de paiement (vérifiée pour BTC) ; en partagé, c'est le compte du pool.
 - **Bascule groupée** : un même pool sur plusieurs mineurs à la fois.

@@ -31,10 +31,11 @@ import urllib.parse
 import urllib.request
 import webbrowser
 from concurrent.futures import ThreadPoolExecutor
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
-__version__ = "0.4.1"
+__version__ = "0.5.0"
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8090
@@ -57,6 +58,8 @@ HOURLY_DAYS = 365        # puis agrégé à l'heure
 MAINTENANCE_INTERVAL = 600.0
 PERIODS = {"1h": 3600, "24h": 86400, "7d": 7 * 86400, "30d": 30 * 86400, "1y": 365 * 86400}
 MAX_POINTS = 360         # points renvoyés par courbe
+ENERGY_PERIODS = ("24h", "7d", "30d", "1y")
+MAX_KWH_PRICE = Decimal("10")
 CONFIG_VERSION = 1
 
 CONTENT_TYPES = {
@@ -93,7 +96,26 @@ RE_ID = re.compile(r"^[a-f0-9]{8}$")
 
 
 def empty_config() -> dict:
-    return {"version": CONFIG_VERSION, "miners": [], "pools": []}
+    return {"version": CONFIG_VERSION, "miners": [], "pools": [], "settings": {"kwh_price": None}}
+
+
+def validate_settings(data: Any) -> tuple[dict | None, str | None]:
+    """Réglages (SPEC § 18) : prix du kWh en euros, en Decimal, gardé en texte. Vide = non renseigné."""
+    if not isinstance(data, dict):
+        return None, "Corps JSON invalide."
+    raw = data.get("kwh_price")
+    if raw is None or str(raw).strip() == "":
+        return {"kwh_price": None}, None
+    txt = str(raw).strip().replace(",", ".").replace(" ", "")
+    try:
+        price = Decimal(txt)
+    except InvalidOperation:
+        return None, "Prix du kWh invalide : un nombre en euros, ex. 0,2016."
+    if not price.is_finite() or price < 0 or price > MAX_KWH_PRICE:
+        return None, "Prix du kWh invalide : entre 0 et 10 € par kWh."
+    if price.as_tuple().exponent < -6:
+        return None, "Prix du kWh : 6 décimales au plus."
+    return {"kwh_price": format(price.normalize() if price else Decimal(0), "f")}, None
 
 
 def clean_miner_host(raw: Any) -> tuple[str | None, str | None]:
@@ -168,6 +190,11 @@ def load_config(path: Path) -> dict:
             continue
         seen_pool_ids.add(p["id"])
         cfg["pools"].append(p)
+    settings, err = validate_settings(raw.get("settings") or {})
+    if err:
+        print(f"[CONFIG] Réglages ignorés : {err}", file=sys.stderr)
+    else:
+        cfg["settings"] = settings
     return cfg
 
 
@@ -602,17 +629,37 @@ class History:
             self.db.execute("DELETE FROM hourly WHERE miner_id = ?", (miner_id,))
         self.last.pop(miner_id, None)
 
+    @staticmethod
+    def _where(miner_id: str | None, pool_key: str | None, pool_ids: list[str] | None,
+               with_unknown: bool) -> tuple[str, list]:
+        """Filtre SQL : un mineur, un pool, un ensemble de pools (un asset) ou tout le parc."""
+        if miner_id is not None:
+            return "miner_id = ?", [miner_id]
+        if pool_ids is not None:
+            parts, args = [], []
+            if pool_ids:
+                parts.append(f"pool_id IN ({','.join('?' * len(pool_ids))})")
+                args.extend(pool_ids)
+            if with_unknown:
+                parts.append("pool_id IS NULL")
+            return (f"({' OR '.join(parts)})" if parts else "0"), args
+        if pool_key == "*":
+            return "1", []
+        return ("pool_id IS NULL", []) if pool_key == "inconnu" else ("pool_id = ?", [pool_key])
+
     def series(self, period: str, now: float, miner_id: str | None = None,
-               pool_key: str | None = None) -> dict:
-        """Courbe d'un mineur, ou cumul d'un pool (« inconnu » pour les mineurs sans fiche).
-        Points regroupés en au plus MAX_POINTS intervalles."""
+               pool_key: str | None = None, pool_ids: list[str] | None = None,
+               with_unknown: bool = False, miner_ids: list[str] | None = None) -> dict:
+        """Courbe d'un mineur, ou cumul d'un pool (« inconnu » pour les mineurs sans fiche),
+        d'un asset (ses pools) ou de tout le parc (« * »). Au plus MAX_POINTS intervalles.
+        miner_ids : limite un cumul aux mineurs encore déclarés (un mineur retiré n'y compte plus)."""
         span = PERIODS[period]
         start = int(now - span)
         bucket = max(60, -(-span // MAX_POINTS) // 60 * 60)
-        if miner_id is not None:
-            where, args = "miner_id = ?", [miner_id]
-        else:
-            where, args = ("pool_id IS NULL", []) if pool_key == "inconnu" else ("pool_id = ?", [pool_key])
+        where, args = self._where(miner_id, pool_key, pool_ids, with_unknown)
+        if miner_ids is not None:
+            where = f"{where} AND miner_id IN ({','.join('?' * len(miner_ids))})" if miner_ids else "0"
+            args = [*args, *miner_ids]
         points: dict[int, dict] = {}
         with self.lock:
             for table in ("samples", "hourly"):      # le détail minute d'abord : il prime
@@ -632,6 +679,23 @@ class History:
                                  "acc": acc, "rej": rej, "best": best, "pool": pool, "miners": n}
         return {"period": period, "bucket": bucket, "start": start, "end": int(now),
                 "points": [points[k] for k in sorted(points)]}
+
+    def energy(self, start: float) -> list[tuple[str, str | None, float, int]]:
+        """Énergie consommée depuis start (SPEC § 18) : (mineur, pool, Wh, minutes mesurées).
+        Un échantillon minute vaut P × 1 min ; une ligne horaire vaut P moyen × n minutes."""
+        out: dict[tuple[str, str | None], list] = {}
+        with self.lock:
+            rows = self.db.execute(
+                "SELECT miner_id, pool_id, SUM(power), COUNT(power) FROM samples "
+                "WHERE ts >= ? AND power IS NOT NULL GROUP BY miner_id, pool_id", (int(start),)).fetchall()
+            rows += self.db.execute(
+                "SELECT miner_id, pool_id, SUM(power * n), SUM(n) FROM hourly "
+                "WHERE ts >= ? AND power IS NOT NULL GROUP BY miner_id, pool_id", (int(start),)).fetchall()
+        for mid, pool, watt_minutes, minutes in rows:
+            acc = out.setdefault((mid, pool), [0.0, 0])
+            acc[0] += (watt_minutes or 0.0) / 60.0
+            acc[1] += int(minutes or 0)
+        return [(mid, pool, wh, n) for (mid, pool), (wh, n) in out.items()]
 
 
 # ======================== ÉTAT DU COCKPIT ========================
@@ -703,7 +767,19 @@ class Cockpit:
         period = query.get("period", "24h")
         if period not in PERIODS:
             return 400, {"error": "Période invalide (1h, 24h, 7d, 30d, 1y)."}
-        mid, pool = query.get("miner"), query.get("pool")
+        mid, pool, coin = query.get("miner"), query.get("pool"), query.get("coin")
+        with self.lock:
+            current = [m["id"] for m in self.config["miners"]]
+        if query.get("all") == "1":
+            return 200, self.history.series(period, time.time(), pool_key="*", miner_ids=current)
+        if coin:
+            coin = coin.upper()
+            if coin != "?" and not RE_COIN.match(coin):
+                return 400, {"error": "Asset invalide."}
+            with self.lock:
+                ids = [p["id"] for p in self.config["pools"] if p["coin"] == coin]
+            return 200, self.history.series(period, time.time(), pool_ids=ids, with_unknown=coin == "?",
+                                            miner_ids=current)
         if mid:
             if not self.find(mid):
                 return 404, {"error": "Mineur inconnu."}
@@ -711,8 +787,76 @@ class Cockpit:
         if pool:
             if pool != "inconnu" and not self.find_pool(pool):
                 return 404, {"error": "Pool inconnu."}
-            return 200, self.history.series(period, time.time(), pool_key=pool)
-        return 400, {"error": "Paramètre miner ou pool attendu."}
+            return 200, self.history.series(period, time.time(), pool_key=pool, miner_ids=current)
+        return 400, {"error": "Paramètre miner, pool, coin ou all attendu."}
+
+    # ---------- réglages et consommation électrique ----------
+    def update_settings(self, data: Any) -> tuple[int, dict]:
+        settings, err = validate_settings(data)
+        if err:
+            return 400, {"error": err}
+        with self.lock:
+            self.config["settings"] = settings
+            self._save()
+        return 200, {"settings": settings}
+
+    @staticmethod
+    def _money(kwh: Decimal, price: Decimal | None) -> str | None:
+        if price is None:
+            return None
+        return format((kwh * price).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP), "f")
+
+    def energy(self, query: dict) -> tuple[int, dict]:
+        """Consommation par mineur, par pool, par asset et totale (SPEC § 18) : énergie mesurée
+        sur la période (historique), puissance actuelle et coût projeté sur 24 h. Montants en Decimal."""
+        period = query.get("period", "24h")
+        if period not in ENERGY_PERIODS:
+            return 400, {"error": "Période invalide (24h, 7d, 30d, 1y)."}
+        now = time.time()
+        rows = self.history.energy(now - PERIODS[period]) if self.history else []
+        with self.lock:
+            miners = [dict(m) for m in self.config["miners"]]
+            pools = {p["id"]: p["coin"] for p in self.config["pools"]}
+            raw_price = (self.config.get("settings") or {}).get("kwh_price")
+            watts = {}
+            for m in miners:
+                st = self.status.get(m["id"]) or {}
+                info = st.get("info") or {}
+                watts[m["id"]] = info.get("power_w") if st.get("online") else None
+        price = Decimal(raw_price) if raw_price is not None else None
+        kwh = lambda wh: (Decimal(repr(round(wh, 3))) / 1000).quantize(Decimal("0.001"))  # noqa: E731
+
+        def entry(wh: float, minutes: int) -> dict:
+            e = kwh(wh)
+            return {"kwh": format(e, "f"), "cost": self._money(e, price), "minutes": minutes}
+
+        per_miner: dict[str, list] = {m["id"]: [0.0, 0] for m in miners}
+        per_pool: dict[str, list] = {}
+        per_coin: dict[str, list] = {}
+        total = [0.0, 0]
+        for mid, pool, wh, n in rows:
+            if mid not in per_miner:
+                continue         # mineur retiré : hors du total affiché
+            key = pool if pool in pools else "inconnu"
+            coin = pools.get(pool, "?")
+            for bucket in (per_miner[mid], per_pool.setdefault(key, [0.0, 0]),
+                           per_coin.setdefault(coin, [0.0, 0]), total):
+                bucket[0] += wh
+                bucket[1] += n
+        now_w = sum(w for w in watts.values() if w)
+        day_kwh = lambda w: kwh((w or 0) * 24)  # noqa: E731
+        return 200, {
+            "period": period, "kwh_price": raw_price, "now": now,
+            "total": {**entry(*total), "watts": round(now_w, 1),
+                      "day_kwh": format(day_kwh(now_w), "f"), "day_cost": self._money(day_kwh(now_w), price),
+                      "month_kwh": format(day_kwh(now_w) * 30, "f"),
+                      "month_cost": self._money(day_kwh(now_w) * 30, price)},
+            "miners": {mid: {**entry(*v), "watts": watts.get(mid),
+                             "day_cost": self._money(day_kwh(watts.get(mid)), price) if watts.get(mid) else None}
+                       for mid, v in per_miner.items()},
+            "pools": {k: entry(*v) for k, v in per_pool.items()},
+            "coins": {k: entry(*v) for k, v in per_coin.items()},
+        }
 
     def delete_miner(self, mid: str, purge_history: bool = False) -> tuple[int, dict]:
         with self.lock:
@@ -964,8 +1108,9 @@ class Cockpit:
                        "switch": self._public_switch(self.switches.get(m["id"]))}
                       for m in self.config["miners"]]
             pools = [dict(p) for p in self.config["pools"]]
+            settings = dict(self.config.get("settings") or {"kwh_price": None})
         return {"version": __version__, "poll_interval": POLL_INTERVAL, "miners": miners, "pools": pools,
-                "can_shutdown": self.allow_shutdown, "now": time.time()}
+                "settings": settings, "can_shutdown": self.allow_shutdown, "now": time.time()}
 
 
 # ======================== SERVEUR HTTP ========================
@@ -1086,6 +1231,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 query = dict(urllib.parse.parse_qsl(self.path.split("?", 1)[1] if "?" in self.path else ""))
                 status, out = self.cockpit.history_series(query)
                 return self._json(status, out)
+            if path == "/api/energy":
+                query = dict(urllib.parse.parse_qsl(self.path.split("?", 1)[1] if "?" in self.path else ""))
+                status, out = self.cockpit.energy(query)
+                return self._json(status, out)
         self._error(404, "Introuvable.")
 
     do_HEAD = do_GET
@@ -1122,6 +1271,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             status, out = c.update_pool(pm.group(1), data)
         elif method == "DELETE" and pm:
             status, out = c.delete_pool(pm.group(1))
+        elif method == "PUT" and path == "/api/settings":
+            status, out = c.update_settings(data)
         elif method == "POST" and path == "/api/shutdown":
             if not c.allow_shutdown:
                 status, out = 403, {"error": "Arrêt depuis la page désactivé (Docker : arrêtez le conteneur)."}

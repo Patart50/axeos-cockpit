@@ -13,23 +13,29 @@
   </head>
   <body>
     <a class="skip" href="#contenu" id="skip-link">Aller au contenu</a>
-    <header class="top">
-      <div class="brand">
-        <h1>axeos-cockpit</h1>
-        <p class="muted">Les pools de vos mineurs AxeOS, sur cette machine.</p>
+    <header class="top panel">
+      <div class="top-row">
+        <div class="brand">
+          <div class="coin-badge" id="fleet-badge" aria-hidden="true">⛏</div>
+          <div>
+            <div class="brand-row">
+              <h1>axeos-cockpit <span class="brand-sub">— Cockpit multi-mineurs</span></h1>
+              <span id="conn" class="pill pill-wait" role="status">Connexion…</span>
+            </div>
+            <p class="top-meta mono" id="fleet-meta">Les pools de vos mineurs AxeOS, sur cette machine.</p>
+          </div>
+        </div>
+        <div class="top-actions">
+          <button id="theme-toggle" class="btn btn-quiet btn-small" type="button">Thème : cockpit</button>
+          <button id="btn-stop" class="btn btn-small btn-stop hidden" type="button" aria-label="Arrêter le cockpit" title="Arrêter le cockpit">
+            <span aria-hidden="true">✕</span> Arrêter
+          </button>
+        </div>
       </div>
-      <div class="top-actions">
-        <span id="conn" class="pill pill-wait" role="status">Connexion…</span>
-        <button id="theme-toggle" class="btn btn-quiet btn-small" type="button">Thème : cockpit</button>
-        <button id="btn-stop" class="btn btn-small btn-stop hidden" type="button" aria-label="Arrêter le cockpit" title="Arrêter le cockpit">
-          <span aria-hidden="true">✕</span> Arrêter
-        </button>
-      </div>
+      <nav class="tabs" aria-label="Sections">
+        <div role="tablist" id="tablist" aria-label="Sections du cockpit"></div>
+      </nav>
     </header>
-
-    <nav class="tabs" aria-label="Sections">
-      <div role="tablist" id="tablist" aria-label="Sections du cockpit"></div>
-    </nav>
 
     <main id="contenu" tabindex="-1">
       <div id="global-error" class="notice hidden" role="alert"></div>
@@ -41,7 +47,50 @@
           <p>Aucun mineur déclaré pour l'instant.</p>
           <button class="btn btn-primary" type="button" id="goto-setup">Déclarer un mineur</button>
         </div>
+        <section id="energy" class="panel energy-panel hidden" aria-labelledby="energy-title">
+          <div class="card-head">
+            <h2 id="energy-title" class="card-label">⚡ Consommation électrique</h2>
+            <p id="energy-price" class="head-note"></p>
+          </div>
+          <div id="energy-kpis" class="kpi-row"></div>
+          <div class="table-wrap">
+            <table class="data-table" id="energy-table">
+              <caption class="sr-only">Consommation par mineur</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Mineur</th>
+                  <th scope="col">Puissance</th>
+                  <th scope="col">Part du total</th>
+                  <th scope="col">Efficacité</th>
+                  <th scope="col">Énergie 24 h</th>
+                  <th scope="col">Coût 24 h</th>
+                  <th scope="col">Coût / jour au rythme actuel</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+          <p class="muted foot-note">Puissance lue sur chaque mineur (AxeOS) ; énergie mesurée par l'historique du cockpit (une mesure par minute, uniquement quand le cockpit tourne). Les cumuls par pool et par asset sont dans l'onglet « Cumul ».</p>
+        </section>
         <div id="cards" class="groups"></div>
+      </section>
+
+      <!-- Cumul : tout le parc, par asset, par pool -->
+      <section role="tabpanel" id="panel-cumul" aria-labelledby="tab-cumul" hidden>
+        <div class="section-head">
+          <h2>Cumul</h2>
+          <div class="period" role="group" aria-label="Période du cumul" id="cumul-period">
+            <button type="button" class="btn btn-small" data-period="24h">24 h</button>
+            <button type="button" class="btn btn-small" data-period="7d">7 j</button>
+            <button type="button" class="btn btn-small" data-period="30d">30 j</button>
+          </div>
+        </div>
+        <p class="muted intro">Puissance et données additionnées : pour tout le parc, par asset (plusieurs pools d'un même coin) et par pool réellement utilisé. Un mineur hors ligne compte pour 0.</p>
+        <div id="cumul-fleet"></div>
+        <h3 class="section-title">Par asset</h3>
+        <div id="cumul-coins" class="cumul-list"></div>
+        <h3 class="section-title">Par pool</h3>
+        <div id="cumul-pools" class="cumul-list"></div>
       </section>
 
       <!-- Un mineur (contenu selon l'onglet choisi) -->
@@ -190,6 +239,20 @@
             <h3>Mineurs déclarés</h3>
             <ul id="miner-list" class="miner-list"></ul>
           </div>
+
+          <form id="settings-form" class="panel form" novalidate autocomplete="off">
+            <h3>Électricité</h3>
+            <label class="field">
+              <span>Prix du kWh (€)</span>
+              <input name="kwh_price" inputmode="decimal" maxlength="12" aria-describedby="hint-kwh" spellcheck="false" />
+              <small id="hint-kwh">Ex. 0,2016. Sert au coût affiché dans la Vue d'ensemble et le Cumul. Vide : énergie seule, sans coût.</small>
+            </label>
+            <p id="settings-error" class="error hidden" role="alert"></p>
+            <p id="settings-ok" class="ok-note hidden" role="status"></p>
+            <div class="actions">
+              <button class="btn btn-primary" type="submit">Enregistrer</button>
+            </div>
+          </form>
         </div>
       </section>
 

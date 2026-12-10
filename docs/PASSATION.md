@@ -1,11 +1,12 @@
 # axeos-cockpit — Passation
 
-Dernière mise à jour : 10 déc. 2026 (J1 bis).
+Dernière mise à jour : 10 déc. 2026 (v0.5.0).
 
 ## État
 
 - J0 à J3 fusionnés (PR #1 à #8, v0.4.0) ; spec v0.2 fusionnée (PR #7) ; décisions toutes confirmées (D-032).
-- Après J3, Arnaud trouve l'interface austère (« on perd le côté fun… le but c'est de voir quelque chose de vivant ») et demande son design d'origine. J3 bis en PR (branche `j3bis-design-cockpit`, v0.4.1) : identité « cockpit » (D-034), carte vivante par mineur (jauge, anneaux, ventilateur, barre de puissance, chiffres animés), même carte en grand dans l'onglet du mineur. Vérifié dans Chromium : axe-core sans violation dans les deux thèmes, sur tous les onglets.
+- Après J3, Arnaud trouve l'interface austère (« on perd le côté fun… le but c'est de voir quelque chose de vivant ») et demande son design d'origine. J3 bis fusionné (PR #9, v0.4.1) : identité « cockpit » (D-034), carte vivante par mineur (jauge, anneaux, ventilateur, barre de puissance, chiffres animés), même carte en grand dans l'onglet du mineur. Vérifié dans Chromium : axe-core sans violation dans les deux thèmes, sur tous les onglets.
+- v0.5.0 en PR (branche `cockpit-design-cumul`) : mise en page plus fidèle au cockpit d'origine (en-tête en carte, quatre cartes d'instruments dans l'onglet d'un mineur), onglet Cumul (parc, asset, pool), panneau de consommation électrique et prix du kWh (D-035). axe-core sans violation dans les deux thèmes, à 1 440 et 390 px, sans débordement horizontal.
 - Un seul poste pour l'instant (D-019).
 
 ## À faire par Arnaud

@@ -114,9 +114,11 @@ Testé en v1 au minimum sur un LuckyMiner LV07 Pro. Tableau « Testé sur » dan
 - Périodes : 1 h, 24 h, 7 j, 30 j, 1 an. Changement de pool marqué sur l'axe du temps.
 - Dessinées en SVG par la page, sans bibliothèque (axeos D-027) ; chaque graphique a son résumé texte et un tableau des valeurs accessible au clavier et aux lecteurs d'écran.
 
-## 15. Cumul par pool (Vue d'ensemble)
+## 15. Cumul (onglet « Cumul », D-035)
 
-- Les mineurs sont regroupés par pool réellement utilisé (axeos D-028) : par groupe, nombre de mineurs, hashrate total, puissance totale, efficacité moyenne (W ÷ TH/s), shares cumulées, meilleure share, et graphique du hashrate cumulé.
+- Trois niveaux : tout le parc, **par asset** (tous les pools d'un même coin), **par pool** réellement utilisé (axeos D-028). Par cumul : nombre de mineurs, hashrate total, puissance totale, efficacité moyenne (W ÷ TH/s), shares cumulées, meilleure share, énergie et coût sur la période (24 h, 7 j, 30 j), part du hashrate du parc, graphique du hashrate cumulé (et de la puissance pour le parc).
+- La Vue d'ensemble garde les cartes groupées par pool avec un bandeau court (en ligne, hashrate, puissance) et un panneau **Consommation électrique** : puissance totale, énergie et coût sur 24 h, projections jour et 30 jours, une ligne par mineur.
+- Seuls les mineurs encore déclarés comptent dans un cumul.
 - Un mineur dont le pool n'est pas dans la liste est rangé dans « Pool inconnu » ; un mineur hors ligne compte pour 0.
 
 ## 16. Stats de pool
@@ -135,7 +137,7 @@ Testé en v1 au minimum sur un LuckyMiner LV07 Pro. Tableau « Testé sur » dan
 
 ## 18. Rentabilité
 
-- Réglages : prix du kWh (€), puissance fixe ajoutée (alimentation, switch…).
+- Réglages : prix du kWh (€, livré en v0.5 avec la consommation électrique, D-035), puissance fixe ajoutée (alimentation, switch…).
 - Énergie consommée calculée depuis l'historique (puissance × temps), par pool et par jour.
 - Cours de l'asset en euros : service public de cours (CoinPaprika, comme le cockpit d'origine), **désactivé par défaut**, à activer dans les réglages, signalé, cache 5 min ; seul l'identifiant de l'asset est envoyé.
 - Montants en `Decimal`, jamais en `float` (principe du programme).
