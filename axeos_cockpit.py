@@ -578,10 +578,23 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self._send(200, target.read_bytes(), ctype, cache="no-cache")
 
 
+class CockpitServer(http.server.ThreadingHTTPServer):
+    """Sous Windows, SO_REUSEADDR laisse un second serveur prendre un port déjà utilisé :
+    deux cockpits tourneraient sur le même port. On demande l'usage exclusif à la place."""
+
+    allow_reuse_address = sys.platform != "win32"
+    daemon_threads = True
+
+    def server_bind(self):
+        if sys.platform == "win32" and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
 def make_server(cockpit: Cockpit, host: str, port: int, verbose: bool = False,
-                public_port: int | None = None) -> http.server.ThreadingHTTPServer:
+                public_port: int | None = None) -> CockpitServer:
     handler = type("CockpitHandler", (Handler,), {"cockpit": cockpit, "verbose": verbose})
-    server = http.server.ThreadingHTTPServer((host, port), handler)
+    server = CockpitServer((host, port), handler)
     server.daemon_threads = True
     server.public_ports = {public_port} if public_port else set()
     return server
