@@ -1,0 +1,24 @@
+# Lancement : docker compose up -d   puis   http://127.0.0.1:8090/
+# Arrêt     : docker compose down     (la configuration reste dans le volume axeos-data)
+services:
+  axeos-cockpit:
+    build: .
+    image: axeos-cockpit:local
+    container_name: axeos-cockpit
+    restart: unless-stopped
+    ports:
+      # Cette machine seulement. Pour ouvrir le cockpit depuis un autre poste du réseau,
+      # remplacez par "8090:8090" — toute personne du réseau pourra alors reconfigurer vos mineurs.
+      - "127.0.0.1:8090:8090"
+      # Autre port côté machine (ex. 9000) : "127.0.0.1:9000:8090" et ajoutez
+      # « command: ["--public-port", "9000"] » ci-dessous.
+    volumes:
+      - axeos-data:/data
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+volumes:
+  axeos-data:

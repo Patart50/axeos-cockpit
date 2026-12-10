@@ -12,7 +12,7 @@ def test_defaults_listen_locally():
     args = ac.build_parser().parse_args([])
     assert args.host == "127.0.0.1"
     assert args.port == 8090
-    assert args.config == "config.json"
+    assert args.config is None and args.public_port is None and not args.no_shutdown
 
 
 def test_main_refuses_broken_config(tmp_path):

@@ -301,3 +301,21 @@ footer.foot {
   padding: 1rem;
   border-top: 1px solid var(--rule);
 }
+
+/* ---------- Arrêt ---------- */
+.btn-stop {
+  color: var(--loss);
+  border-color: var(--rule-strong);
+}
+.btn-stop:hover {
+  border-color: var(--loss);
+}
+.stopped {
+  padding: 1.5rem;
+  display: grid;
+  gap: 0.6rem;
+  max-width: 60ch;
+}
+.stopped h2:focus {
+  outline: none;
+}

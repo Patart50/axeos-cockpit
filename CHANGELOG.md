@@ -2,6 +2,18 @@
 
 Format : [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), versions [SemVer](https://semver.org/lang/fr/).
 
+## [0.2.0] — J1 bis, Docker, raccourcis et bouton Arrêter
+
+### Ajouté
+- Bouton « ✕ Arrêter » dans l'en-tête : coupe le serveur depuis la page (confirmation, jeton exigé), puis affiche « Cockpit arrêté ».
+- `--raccourci` : crée un raccourci de lancement sur le bureau (Linux : aussi dans le menu des applications ; Windows : sans fenêtre de console). Dossier `lanceurs/` : fichiers à double-cliquer pour Windows, macOS et Linux. Icône `static/icone.svg`.
+- Docker : `Dockerfile` (non root, lecture seule) et `docker-compose.yml` (port publié sur 127.0.0.1, volume `axeos-data`). Options `--public-port` et `--no-shutdown`.
+- CI : construction et essai de l'image Docker ; tests aussi sous Windows et macOS.
+
+### Modifié
+- `config.json` est cherché à côté du script par défaut, plus dans le dossier courant.
+- Relancer le cockpit alors qu'il tourne déjà rouvre la page au lieu d'échouer.
+
 ## [0.1.0] — J1, serveur et paramétrage
 
 ### Ajouté

@@ -1,18 +1,19 @@
 # axeos-cockpit — Passation
 
-Dernière mise à jour : 10 déc. 2026 (J1).
+Dernière mise à jour : 10 déc. 2026 (J1 bis).
 
 ## État
 
-- J0 fusionné (PR #1).
-- J1 en PR (branche `j1-serveur`, v0.1.0) : serveur local stdlib, sécurité (SPEC § 8), Paramétrage (ajout, test, modification, ordre, retrait), lecture d'état toutes les 5 s, Vue d'ensemble en lecture seule (pool principal, secours, celui utilisé). 63 tests, ruff, vérification Chromium (axe-core sans violation en clair et en sombre, aucune requête externe, aucune erreur console).
-- Réponse `/api/system/info` du LV07 Pro d'Arnaud reçue et anonymisée dans `tests/fixtures/` (axeos D-014).
+- J0 (PR #1) et J1 (PR #2) fusionnés. Arnaud a essayé J1 sur son LV07 Pro : fonctionne.
+- J1 bis en PR (branche `j1bis-docker-raccourcis`, v0.2.0), demandé après l'essai : bouton « ✕ Arrêter » (D-017), `--raccourci` et `lanceurs/` (D-017), Docker (D-016), config à côté du script et réouverture si déjà lancé (D-018). 76 tests ; CI élargie à Windows, macOS et à un job Docker (construction, lecture seule, Host refusé, arrêt refusé, écriture dans `/data`, uid 10001).
+- L'image Docker n'a pas pu être construite dans la session Claude (pas de démon Docker) : c'est le job CI qui la vérifie.
 - Décisions à confirmer : D-006, D-007, D-009, D-011, D-012, D-013, D-015.
 
 ## À faire par Arnaud
 
-1. Essai en direct : `python3 axeos_cockpit.py`, déclarer le LV07 par son IP, vérifier la carte dans la Vue d'ensemble.
-2. Relire et fusionner la PR J1.
+1. Essayer `python3 axeos_cockpit.py --raccourci`, lancer par le raccourci, arrêter par le bouton ; essayer `docker compose up -d`.
+2. Relire et fusionner la PR J1 bis.
+3. Dire si l'accès au cockpit depuis un autre poste du réseau (Docker sur un serveur) est voulu : il faudrait alors un code d'accès (non prévu, voir D-016).
 
 ## Ensuite (Claude)
 
@@ -22,4 +23,5 @@ J2 : fiches de pools (Solo / Partagé, contrôle d'adresse BTC), import du pool 
 
 - Le cockpit privé d'origine (`luckyminer_ui` dans les docs du Project) contient l'adresse, l'IP et le worker d'Arnaud : ne rien en recopier.
 - Le firmware LuckyMiner renvoie `minerModel` (« LV07 Pro ») et `version` (« 1.0.0 », version LuckyMiner, pas AxeOS) ; un Bitaxe renvoie `deviceModel`. `hashRate` est en GH/s.
-- Vérification navigateur : script Playwright + axe-core hors dépôt ; injecter axe par `page.evaluate` (la CSP bloque `add_script_tag`, ce qui confirme qu'elle fonctionne).
+- Sous Windows, le raccourci passe par `pythonw` : aucune sortie console, les erreurs de démarrage (port pris par un autre logiciel) sont silencieuses.
+- Vérification navigateur : script Playwright + axe-core hors dépôt ; injecter axe par `page.evaluate` (la CSP bloque `add_script_tag`).

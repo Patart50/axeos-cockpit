@@ -20,6 +20,9 @@
       <div class="top-actions">
         <span id="conn" class="pill pill-wait" role="status">Connexion…</span>
         <button id="theme-toggle" class="btn btn-quiet btn-small" type="button">Thème : auto</button>
+        <button id="btn-stop" class="btn btn-small btn-stop hidden" type="button" aria-label="Arrêter le cockpit" title="Arrêter le cockpit">
+          <span aria-hidden="true">✕</span> Arrêter
+        </button>
       </div>
     </header>
 
@@ -78,6 +81,12 @@
             <ul id="miner-list" class="miner-list"></ul>
           </div>
         </div>
+      </section>
+
+      <section id="stopped" class="panel stopped hidden" aria-labelledby="stopped-title">
+        <h2 id="stopped-title" tabindex="-1">Cockpit arrêté</h2>
+        <p>Le serveur est coupé, vos mineurs continuent de miner. Vous pouvez fermer cet onglet.</p>
+        <p class="muted">Pour le relancer : raccourci du bureau, ou <code>python3 axeos_cockpit.py</code>.</p>
       </section>
 
       <div id="live" class="sr-only" aria-live="polite"></div>
