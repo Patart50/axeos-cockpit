@@ -44,7 +44,8 @@ jobs:
           for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8090/ -o page.html && break; sleep 1; done
           grep -q 'name="cockpit-token"' page.html
       - name: Host étranger refusé
-        run: test "$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: evil.example:8090' http://127.0.0.1:8090/)" = 403
+        run: |
+          test "$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: evil.example:8090' http://127.0.0.1:8090/)" = 403
       - name: Arrêt depuis la page désactivé, configuration écrite dans /data
         run: |
           TOKEN=$(sed -n 's/.*name="cockpit-token" content="\([^"]*\)".*/\1/p' page.html)
@@ -55,6 +56,7 @@ jobs:
             -d '{"name":"Essai","host":"192.0.2.1","worker":"essai"}' http://127.0.0.1:8090/api/miners
           docker exec ac python -c "import json; print(json.load(open('/data/config.json'))['miners'][0]['name'])" | grep -q Essai
       - name: Utilisateur non root
-        run: test "$(docker exec ac id -u)" = 10001
+        run: |
+          test "$(docker exec ac id -u)" = 10001
       - if: always()
         run: docker logs ac
