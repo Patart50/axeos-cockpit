@@ -4,19 +4,18 @@ Dernière mise à jour : 10 déc. 2026 (J1 bis).
 
 ## État
 
-- J0 à J2 fusionnés (PR #1 à #6, v0.3.0), essayés par Arnaud sur son LV07 : tout fonctionne.
-- Spec v0.2 (PR #7, D-025 à D-031) acceptée par Arnaud ; toutes les décisions en attente confirmées (D-032).
-- J3 en PR (branche `j3-historique-graphiques`, v0.4.0, contient le commit de la spec) : historique SQLite (D-026, D-033), graphiques SVG dans l'onglet de chaque mineur (D-027), Vue d'ensemble regroupée par pool avec cumul et courbe 24 h (D-028). 139 tests ; vérifié dans Chromium avec 7 jours d'historique synthétique (axe-core sans violation, clair et sombre, mobile).
+- J0 à J3 fusionnés (PR #1 à #8, v0.4.0) ; spec v0.2 fusionnée (PR #7) ; décisions toutes confirmées (D-032).
+- Après J3, Arnaud trouve l'interface austère (« on perd le côté fun… le but c'est de voir quelque chose de vivant ») et demande son design d'origine. J3 bis en PR (branche `j3bis-design-cockpit`, v0.4.1) : identité « cockpit » (D-034), carte vivante par mineur (jauge, anneaux, ventilateur, barre de puissance, chiffres animés), même carte en grand dans l'onglet du mineur. Vérifié dans Chromium : axe-core sans violation dans les deux thèmes, sur tous les onglets.
 - Un seul poste pour l'instant (D-019).
 
 ## À faire par Arnaud
 
-1. Fusionner la PR #7 (spec) puis la PR J3, ou directement la PR J3 (elle contient la spec).
-2. Laisser tourner le cockpit quelques heures pour voir les courbes se remplir.
+1. Essayer la branche de la PR sur le LV07 et dire si c'est assez vivant (prochaines pistes possibles : flux de logs en direct et visualiseur des shares de son cockpit, popup « bloc trouvé » avec confettis — voir J5).
+2. Fusionner la PR.
 
 ## Ensuite (Claude)
 
-J4 : stats de pool (SPEC § 16, D-029, D-030) : champ « URL de stats » et format par fiche, formats CKPool, Public-Pool, Miningcore, Offchain, « Autre (affichage brut) », guide F12, modèle d'issue. Demander à Arnaud des exemples de JSON (anonymisés) de ses pools.
+J4 : stats de pool (SPEC § 16, D-029, D-030), au style cockpit (bandeau partagé type Offchain avec compte à rebours) : champ « URL de stats » et format par fiche, formats CKPool, Public-Pool, Miningcore, Offchain, « Autre (affichage brut) », guide F12, modèle d'issue. Demander à Arnaud des exemples de JSON (anonymisés) de ses pools.
 
 ## Points d'attention
 
