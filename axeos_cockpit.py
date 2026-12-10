@@ -42,6 +42,7 @@ STATIC_DIR = Path(__file__).resolve().parent / "static"
 POLL_INTERVAL = 5.0       # s, lecture d'état de chaque mineur (SPEC § 7)
 MINER_TIMEOUT = 4.0       # s, délai d'un appel au mineur
 MAX_BODY = 64 * 1024      # octets, corps de requête accepté
+MAX_DRAIN = 1024 * 1024   # octets, corps trop grand lu puis jeté avant la réponse 413
 MAX_MINER_RESPONSE = 512 * 1024
 MAX_MINERS = 50
 CONFIG_VERSION = 1
@@ -488,6 +489,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         except ValueError:
             length = -1
         if not 0 <= length <= MAX_BODY:
+            # Lire (et jeter) un corps raisonnable avant de répondre : sous Windows, fermer avec
+            # des données non lues envoie un RST et le client ne voit jamais la réponse 413.
+            if 0 < length <= MAX_DRAIN:
+                self.rfile.read(length)
             self._error(413, "Corps de requête trop grand.")
             return False, None
         raw = self.rfile.read(length) if length else b""

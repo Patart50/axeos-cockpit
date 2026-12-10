@@ -88,7 +88,8 @@ def test_shortcut_linux(tmp_path):
     files = ac.create_shortcuts(script, tmp_path / "python3", home, platform="linux")
     assert {f.parent.name for f in files} == {"applications", "Bureau"}
     text = files[0].read_text(encoding="utf-8")
-    assert f'Exec="{(tmp_path / "python3").resolve()}" "{script.resolve()}"' in text
+    py, sc = (ac._desktop_quote(str(p)) for p in ((tmp_path / "python3").resolve(), script.resolve()))
+    assert f"Exec={py} {sc} " in text
     assert "Terminal=false" in text
     if sys.platform != "win32":
         assert files[0].stat().st_mode & 0o111
