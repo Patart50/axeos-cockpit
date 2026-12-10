@@ -17,7 +17,9 @@ import json
 import os
 import re
 import secrets
+import shutil
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -28,7 +30,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
-__version__ = "0.2.0"
+__version__ = "0.2.1"
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8090
@@ -611,6 +613,50 @@ def cockpit_already_running(port: int, timeout: float = 1.5) -> bool:
         return False
 
 
+def _spawn(cmd: list[str]) -> bool:
+    try:
+        subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,  # noqa: S603
+                         stderr=subprocess.DEVNULL, start_new_session=True)
+        return True
+    except OSError as e:
+        print(f"{cmd[0]} : {e}", file=sys.stderr)
+        return False
+
+
+def open_browser(url: str, platform: str = sys.platform) -> bool:
+    """Ouvre la page dans le navigateur de bureau (axeos D-020).
+    Sous Linux, xdg-open d'abord : depuis un raccourci (session Wayland sans DISPLAY,
+    Python < 3.12), webbrowser peut ne rien trouver, ou lancer un navigateur texte
+    (lynx, w3m) invisible tout en répondant « ouvert »."""
+    if platform.startswith("linux"):
+        for cmd in (["xdg-open", url], ["gio", "open", url]):
+            if shutil.which(cmd[0]) and _spawn(cmd):
+                print(f"Navigateur ouvert par {cmd[0]} sur {url}")
+                return True
+    try:
+        if webbrowser.open(url):
+            print(f"Navigateur ouvert sur {url}")
+            return True
+    except Exception as e:  # webbrowser peut lever selon l'environnement
+        print(f"webbrowser : {e}", file=sys.stderr)
+    print(f"Aucun navigateur trouvé : ouvrez vous-même {url}", file=sys.stderr)
+    return False
+
+
+def start_journal(directory: Path) -> Path | None:
+    """--journal : sorties écrites dans axeos-cockpit.log, à côté de config.json. Un raccourci lance
+    le cockpit sans terminal ; sans ce fichier, une erreur de démarrage serait invisible."""
+    path = directory / "axeos-cockpit.log"
+    try:
+        f = open(path, "w", encoding="utf-8", buffering=1)  # noqa: SIM115 — reste ouvert tant que le cockpit tourne
+    except OSError:
+        return None
+    sys.stdout = sys.stderr = f
+    print(f"axeos-cockpit {__version__} — démarré le {time.strftime('%Y-%m-%d %H:%M:%S')}")
+    print(f"Python {sys.version.split()[0]} ({sys.executable}), système {sys.platform}")
+    return path
+
+
 # ======================== RACCOURCIS ========================
 def desktop_dir(home: Path, platform: str) -> Path:
     """Bureau de l'utilisateur (OneDrive peut le déplacer sous Windows)."""
@@ -645,19 +691,19 @@ def create_shortcuts(script: Path, python: Path, home: Path, platform: str = sys
         desk.mkdir(parents=True, exist_ok=True)
         target = desk / "axeos-cockpit.bat"
         # newline="" : sous Windows, write_text transformerait sinon \r\n en \r\r\n.
-        target.write_text(f'@echo off\r\nstart "" "{exe}" "{script}"\r\n', encoding="utf-8", newline="")
+        target.write_text(f'@echo off\r\nstart "" "{exe}" "{script}" --journal\r\n', encoding="utf-8", newline="")
         created.append(target)
     elif platform == "darwin":
         desk.mkdir(parents=True, exist_ok=True)
         target = desk / "axeos-cockpit.command"
-        target.write_text(f'#!/bin/sh\nexec "{python}" "{script}"\n', encoding="utf-8")
+        target.write_text(f'#!/bin/sh\nexec "{python}" "{script}" --journal\n', encoding="utf-8")
         target.chmod(0o755)
         created.append(target)
     else:
         icon = script.parent / "static" / "icone.svg"
         entry = ("[Desktop Entry]\nType=Application\nName=axeos-cockpit\n"
                  "Comment=Gérer les pools de vos mineurs AxeOS\n"
-                 f'Exec="{python}" "{script}"\nIcon={icon}\nTerminal=false\nCategories=Utility;Network;\n')
+                 f'Exec="{python}" "{script}" --journal\nIcon={icon}\nTerminal=false\nCategories=Utility;Network;\n')
         apps = home / ".local" / "share" / "applications"
         for d in (apps, desk):
             if d is desk and not d.is_dir():
@@ -687,6 +733,8 @@ def build_parser() -> argparse.ArgumentParser:
                         help="port par lequel le navigateur joint le cockpit s'il diffère de --port (Docker)")
     parser.add_argument("--no-shutdown", action="store_true",
                         help="masquer le bouton « Arrêter » de la page (Docker)")
+    parser.add_argument("--journal", action="store_true",
+                        help="écrire les messages dans axeos-cockpit.log, à côté de config.json (raccourcis)")
     parser.add_argument("--raccourci", action="store_true",
                         help="créer un raccourci de lancement sur le bureau, puis quitter")
     parser.add_argument("--verbose", action="store_true", help="journaliser chaque requête")
@@ -709,6 +757,18 @@ def is_loopback(host: str) -> bool:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if args.journal:
+        cfg = Path(args.config).expanduser() if args.config else Path(__file__).resolve().parent / DEFAULT_CONFIG
+        start_journal(cfg.resolve().parent)
+    try:
+        return _run(args)
+    except Exception:
+        import traceback
+        traceback.print_exc()   # dans le journal si --journal
+        return 9
+
+
+def _run(args: argparse.Namespace) -> int:
     if not check_python():
         print("axeos-cockpit demande Python 3.10 ou plus récent.", file=sys.stderr)
         return 1
@@ -741,7 +801,7 @@ def main(argv: list[str] | None = None) -> int:
         if cockpit_already_running(args.port):
             print(f"Le cockpit tourne déjà : http://127.0.0.1:{args.port}/")
             if not args.no_browser:
-                webbrowser.open(f"http://127.0.0.1:{args.port}/")
+                open_browser(f"http://127.0.0.1:{args.port}/")
             return 0
         print(f"Impossible d'écouter sur {args.host}:{args.port} ({e}). Port déjà pris ? Essayez --port.",
               file=sys.stderr)
@@ -761,7 +821,7 @@ def main(argv: list[str] | None = None) -> int:
     poller = threading.Thread(target=cockpit.poll_forever, daemon=True)
     poller.start()
     if not args.no_browser:
-        threading.Timer(0.6, webbrowser.open, args=(url,)).start()
+        threading.Timer(0.6, open_browser, args=(url,)).start()
     try:
         server.serve_forever(poll_interval=0.5)
         if cockpit.shutdown_requested.is_set():

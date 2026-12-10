@@ -41,6 +41,8 @@ Crée un raccourci « axeos-cockpit » sur le bureau (et dans le menu des applic
 
 Double-cliquer alors que le cockpit tourne déjà rouvre simplement la page.
 
+**Le raccourci ne semble rien faire ?** Ouvrez `http://127.0.0.1:8090/` à la main : si la page s'affiche, le cockpit tourne et seul le navigateur ne s'est pas ouvert. Sinon, lisez `axeos-cockpit.log` à côté de `config.json` (dans le dossier du cockpit) : le raccourci y écrit ce qui s'est passé. Après une mise à jour, recréez le raccourci avec `--raccourci`.
+
 ### Docker
 
 ```sh

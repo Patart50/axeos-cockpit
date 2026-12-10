@@ -2,6 +2,17 @@
 
 Format : [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), versions [SemVer](https://semver.org/lang/fr/).
 
+## [0.2.1] — J1 ter, raccourci Linux
+
+### Corrigé
+- Raccourci Linux qui ne faisait rien de visible : le navigateur est maintenant ouvert par `xdg-open` (puis `gio open`) avant `webbrowser`, qui pouvait ne rien trouver ou lancer un navigateur texte invisible.
+
+### Ajouté
+- `--journal` : messages et erreurs dans `axeos-cockpit.log`, à côté de `config.json`. Utilisé par les raccourcis et les lanceurs, qui n'ont pas de terminal. Toute erreur imprévue au démarrage y est écrite.
+- Test de lancement « comme un raccourci » : sans terminal, sans `DISPLAY`, depuis un autre dossier, puis arrêt par la page.
+
+**Raccourci déjà créé ?** Recréez-le avec `python3 axeos_cockpit.py --raccourci` pour qu'il passe `--journal`.
+
 ## [0.2.0] — J1 bis, Docker, raccourcis et bouton Arrêter
 
 ### Ajouté

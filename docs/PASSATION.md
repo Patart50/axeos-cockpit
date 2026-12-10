@@ -4,16 +4,16 @@ Dernière mise à jour : 10 déc. 2026 (J1 bis).
 
 ## État
 
-- J0 (PR #1) et J1 (PR #2) fusionnés. Arnaud a essayé J1 sur son LV07 Pro : fonctionne.
-- J1 bis en PR (branche `j1bis-docker-raccourcis`, v0.2.0), demandé après l'essai : bouton « ✕ Arrêter » (D-017), `--raccourci` et `lanceurs/` (D-017), Docker (D-016), config à côté du script et réouverture si déjà lancé (D-018). 76 tests ; CI élargie à Windows, macOS et à un job Docker (construction, lecture seule, Host refusé, arrêt refusé, écriture dans `/data`, uid 10001).
-- L'image Docker n'a pas pu être construite dans la session Claude (pas de démon Docker) : c'est le job CI qui la vérifie.
+- J0, J1, J1 bis fusionnés (PR #1 à #3). J1 essayé sur le LV07 : fonctionne.
+- Le raccourci Linux créé par J1 bis « ne fait rien » chez Arnaud (créé, autorisé à l'exécution). Le serveur démarre bien sans terminal (test ajouté) ; cause la plus probable : navigateur non ouvert par `webbrowser`. J1 ter en PR (branche `j1ter-raccourci-journal`, v0.2.1) : `xdg-open` d'abord, journal `--journal` (D-020). Cause réelle à confirmer avec le journal d'Arnaud.
+- Un seul poste pour l'instant ; code d'accès réseau reporté (D-019).
 - Décisions à confirmer : D-006, D-007, D-009, D-011, D-012, D-013, D-015.
 
 ## À faire par Arnaud
 
-1. Essayer `python3 axeos_cockpit.py --raccourci`, lancer par le raccourci, arrêter par le bouton ; essayer `docker compose up -d`.
-2. Relire et fusionner la PR J1 bis.
-3. Dire si l'accès au cockpit depuis un autre poste du réseau (Docker sur un serveur) est voulu : il faudrait alors un code d'accès (non prévu, voir D-016).
+1. Sur la branche de la PR : recréer le raccourci (`python3 axeos_cockpit.py --raccourci`), cliquer dessus.
+2. Si rien ne s'ouvre : essayer `http://127.0.0.1:8090/` à la main, et envoyer le contenu de `axeos-cockpit.log` (à côté de `config.json`), plus la distribution et l'environnement de bureau (GNOME, KDE…).
+3. Fusionner la PR J1 ter si c'est réglé.
 
 ## Ensuite (Claude)
 
