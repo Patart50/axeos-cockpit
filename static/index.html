@@ -6,7 +6,7 @@
     <meta name="cockpit-token" content="__COCKPIT_TOKEN__" />
     <meta name="color-scheme" content="light dark" />
     <title>axeos-cockpit</title>
-    <link rel="icon" href="data:," />
+    <link rel="icon" href="/static/icone.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="/static/app.css" />
     <script type="module" src="/static/app.js"></script>
   </head>
@@ -27,15 +27,13 @@
     </header>
 
     <nav class="tabs" aria-label="Sections">
-      <div role="tablist" id="tablist" aria-label="Sections du cockpit">
-        <button role="tab" id="tab-overview" aria-controls="panel-overview" aria-selected="true" type="button">Vue d'ensemble</button>
-        <button role="tab" id="tab-setup" aria-controls="panel-setup" aria-selected="false" tabindex="-1" type="button">Paramétrage</button>
-      </div>
+      <div role="tablist" id="tablist" aria-label="Sections du cockpit"></div>
     </nav>
 
     <main id="contenu" tabindex="-1">
       <div id="global-error" class="notice hidden" role="alert"></div>
 
+      <!-- Vue d'ensemble -->
       <section role="tabpanel" id="panel-overview" aria-labelledby="tab-overview">
         <h2 class="sr-only">Vue d'ensemble</h2>
         <div id="overview-empty" class="panel empty hidden">
@@ -45,6 +43,103 @@
         <div id="cards" class="cards"></div>
       </section>
 
+      <!-- Un mineur (contenu selon l'onglet choisi) -->
+      <section role="tabpanel" id="panel-miner" hidden>
+        <div id="miner-head" class="miner-head"></div>
+        <div class="miner-grid">
+          <div class="panel block">
+            <h3>Pools actuels</h3>
+            <dl id="miner-current" class="pool-lines"></dl>
+            <div id="miner-import" class="import hidden"></div>
+          </div>
+          <form id="apply-form" class="panel block form" novalidate>
+            <h3>Changer de pool</h3>
+            <p id="apply-nopool" class="notice hidden"></p>
+            <label class="field">
+              <span>Pool principal</span>
+              <select name="primary" id="apply-primary" aria-describedby="apply-preview"></select>
+            </label>
+            <label class="field">
+              <span>Pool de secours</span>
+              <select name="fallback" id="apply-fallback" aria-describedby="fallback-hint"></select>
+              <small id="fallback-hint">Utilisé automatiquement par le mineur si le principal ne répond plus.</small>
+            </label>
+            <div id="apply-preview" class="preview" aria-live="polite"></div>
+            <p id="apply-error" class="error hidden" role="alert"></p>
+            <div class="actions">
+              <button class="btn btn-primary" type="submit" id="btn-apply">Appliquer au mineur</button>
+            </div>
+            <div id="switch-status" class="switch-status hidden" role="status"></div>
+          </form>
+        </div>
+      </section>
+
+      <!-- Pools -->
+      <section role="tabpanel" id="panel-pools" aria-labelledby="tab-pools" hidden>
+        <h2>Pools</h2>
+        <p class="muted intro">Une fiche par pool. Un même pool sert à plusieurs mineurs : le worker de chaque mineur est ajouté au compte.</p>
+        <div class="setup-grid">
+          <form id="pool-form" class="panel form" novalidate autocomplete="off">
+            <h3 id="pool-form-title">Ajouter un pool</h3>
+            <label class="field">
+              <span>Nom</span>
+              <input name="name" maxlength="60" required aria-describedby="hint-pool-name" />
+              <small id="hint-pool-name">Ex. « CKPool solo » ou « Pool partagé maison ».</small>
+            </label>
+            <fieldset class="field radios" aria-describedby="mode-help">
+              <legend>Type de pool</legend>
+              <div class="radio-row">
+                <label><input type="radio" name="mode" value="solo" checked /> Solo</label>
+                <label><input type="radio" name="mode" value="partage" /> Partagé</label>
+              </div>
+              <small id="mode-help" class="mode-help"></small>
+            </fieldset>
+            <label class="field">
+              <span>Asset</span>
+              <input name="coin" maxlength="10" required aria-describedby="hint-coin" spellcheck="false" />
+              <small id="hint-coin">Symbole de la crypto minée : BTC, BCH, DGB… (SHA-256 uniquement pour un mineur AxeOS).</small>
+            </label>
+            <div class="field-row">
+              <label class="field grow">
+                <span>Hôte stratum</span>
+                <input name="host" required aria-describedby="hint-pool-host" spellcheck="false" inputmode="url" />
+                <small id="hint-pool-host">Ex. pool.exemple.org (« stratum+tcp://hôte:port » accepté).</small>
+              </label>
+              <label class="field port">
+                <span>Port</span>
+                <input name="port" inputmode="numeric" required />
+              </label>
+            </div>
+            <label class="field">
+              <span id="account-label">Adresse de paiement</span>
+              <input name="account" required aria-describedby="hint-account" spellcheck="false" />
+              <small id="hint-account"></small>
+            </label>
+            <label class="check">
+              <input type="checkbox" name="add_worker" checked />
+              <span>Ajouter le worker du mineur (<code>compte.worker</code>)</span>
+            </label>
+            <label class="field">
+              <span>Mot de passe stratum</span>
+              <input name="password" maxlength="64" aria-describedby="hint-password" spellcheck="false" />
+              <small id="hint-password">Souvent « x ». Certains pools y lisent des options (ex. <code>d=1000</code>).</small>
+            </label>
+            <p id="pool-form-error" class="error hidden" role="alert"></p>
+            <div id="pool-form-warning" class="notice hidden" role="status"></div>
+            <div class="actions">
+              <button class="btn btn-primary" type="submit">Enregistrer</button>
+              <button class="btn btn-quiet" type="button" id="btn-pool-cancel">Annuler</button>
+            </div>
+          </form>
+
+          <div class="panel list-panel">
+            <h3>Pools enregistrés</h3>
+            <ul id="pool-list" class="miner-list"></ul>
+          </div>
+        </div>
+      </section>
+
+      <!-- Paramétrage -->
       <section role="tabpanel" id="panel-setup" aria-labelledby="tab-setup" hidden>
         <h2>Paramétrage</h2>
         <p class="muted intro">Déclarez chaque mineur par son adresse IP sur votre réseau (affichée sur son écran ou dans votre box). Le cockpit ne parle qu'aux mineurs déclarés ici.</p>

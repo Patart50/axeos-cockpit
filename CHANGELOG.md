@@ -2,6 +2,15 @@
 
 Format : [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), versions [SemVer](https://semver.org/lang/fr/).
 
+## [0.3.0] — J2, pools et bascule
+
+### Ajouté
+- Onglet **Pools** : fiches Solo ou Partagé (nom, asset, hôte, port, compte, worker ajouté ou non, mot de passe). En solo BTC, l'adresse est vérifiée avec sa somme de contrôle (bech32, bech32m, base58) ; autres assets : avertissement. Liste avec « Utilisé par ».
+- **Un onglet par mineur** : pools actuels reconnus par leur fiche, choix du pool principal et du pool de secours, aperçu exact de ce que le mineur recevra, bouton « Appliquer au mineur » (confirmation, redémarrage, suivi jusqu'à « Bascule confirmée » ou « non confirmée » après 2 min).
+- Import du pool actuel d'un mineur dans la liste des pools, en un clic.
+- Vue d'ensemble : nom du pool et badge Solo / Partagé, état de la bascule ; le nom d'un mineur ouvre son onglet.
+- Pool de secours grisé si le firmware ne le gère pas.
+
 ## [0.2.2] — J1 quater, port du raccourci
 
 ### Corrigé

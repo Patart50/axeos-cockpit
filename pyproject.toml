@@ -1,6 +1,6 @@
 [project]
 name = "axeos-cockpit"
-version = "0.2.2"
+version = "0.3.0"
 description = "Cockpit local pour gérer les pools de vos mineurs AxeOS"
 readme = "README.md"
 license = "AGPL-3.0-only"
@@ -21,3 +21,6 @@ target-version = "py310"
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "S"]
 ignore = ["S101"]  # assert dans les tests
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S105", "S106"]  # mots de passe stratum fictifs (« x », « d=1000 »)

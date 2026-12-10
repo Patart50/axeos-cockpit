@@ -11,6 +11,7 @@ Licence AGPL-3.0. Créé par Arnaud (Patart50) : https://github.com/Patart50
 from __future__ import annotations
 
 import argparse
+import hashlib
 import http.server
 import ipaddress
 import json
@@ -31,7 +32,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
-__version__ = "0.2.2"
+__version__ = "0.3.0"
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8090
@@ -45,6 +46,9 @@ MAX_BODY = 64 * 1024      # octets, corps de requête accepté
 MAX_DRAIN = 1024 * 1024   # octets, corps trop grand lu puis jeté avant la réponse 413
 MAX_MINER_RESPONSE = 512 * 1024
 MAX_MINERS = 50
+MAX_POOLS = 100
+SWITCH_GRACE = 120.0     # s, délai pour constater une bascule (SPEC § 7)
+SWITCH_KEEP = 600.0      # s, durée d'affichage du résultat d'une bascule
 CONFIG_VERSION = 1
 
 CONTENT_TYPES = {
@@ -147,7 +151,15 @@ def load_config(path: Path) -> dict:
         seen_ids.add(m["id"])
         seen_hosts.add(m["host"])
         cfg["miners"].append(m)
-    cfg["pools"] = [p for p in (raw.get("pools") or []) if isinstance(p, dict)]  # J2
+    seen_pool_ids = set()
+    for item in raw.get("pools") or []:
+        p, err, _ = validate_pool(item)
+        if err or p["id"] in seen_pool_ids:
+            print(f"[CONFIG] Pool ignoré ({item.get('name') if isinstance(item, dict) else item!r}) : "
+                  f"{err or 'doublon'}", file=sys.stderr)
+            continue
+        seen_pool_ids.add(p["id"])
+        cfg["pools"].append(p)
     return cfg
 
 
@@ -160,6 +172,176 @@ def save_config(path: Path, cfg: dict) -> None:
         f.write(data)
     os.chmod(tmp, 0o600)
     os.replace(tmp, path)
+
+
+# ======================== POOLS ========================
+RE_COIN = re.compile(r"^[A-Z0-9]{2,10}$")
+POOL_MODES = ("solo", "partage")
+_BECH32 = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
+_B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+
+
+def clean_stratum_host(raw: Any) -> tuple[str | None, int | None, str | None]:
+    """'stratum+tcp://Pool.Example.org:3333/' -> ('pool.example.org', 3333, None)."""
+    s = str(raw or "").strip().lower()
+    s = re.sub(r"^[a-z0-9+.-]+://", "", s).split("/")[0]
+    port = None
+    if s.count(":") == 1:
+        s, p = s.split(":")
+        if not p.isdigit() or not 1 <= int(p) <= 65535:
+            return None, None, "Port invalide dans l'hôte (1 à 65535)."
+        port = int(p)
+    elif ":" in s:
+        return None, None, "Adresse IPv6 non prise en charge pour un pool."
+    if not s:
+        return None, None, "Hôte du pool requis (ex. pool.exemple.org)."
+    try:
+        ipaddress.IPv4Address(s)
+    except ValueError:
+        if not RE_HOSTNAME.match(s):
+            return None, None, "Hôte du pool invalide (ex. pool.exemple.org ou 192.168.1.20)."
+    return s, port, None
+
+
+def _bech32_polymod(values: list[int]) -> int:
+    gen = (0x3B6A57B2, 0x26508E6D, 0x1EA119FA, 0x3D4233DD, 0x2A1462B3)
+    chk = 1
+    for v in values:
+        top = chk >> 25
+        chk = (chk & 0x1FFFFFF) << 5 ^ v
+        for i in range(5):
+            if (top >> i) & 1:
+                chk ^= gen[i]
+    return chk
+
+
+def _convertbits(data: list[int], frombits: int, tobits: int) -> list[int] | None:
+    acc = bits = 0
+    out = []
+    maxv = (1 << tobits) - 1
+    for v in data:
+        acc = (acc << frombits) | v
+        bits += frombits
+        while bits >= tobits:
+            bits -= tobits
+            out.append((acc >> bits) & maxv)
+    if bits >= frombits or (acc << (tobits - bits)) & maxv:
+        return None
+    return out
+
+
+def is_btc_address(addr: str) -> bool:
+    """Adresse Bitcoin mainnet valide, somme de contrôle comprise : bech32 (bc1q…, BIP173),
+    bech32m (bc1p…, BIP350), base58check (1…, 3…)."""
+    a = (addr or "").strip()
+    if a[:3].lower() == "bc1":
+        if a != a.lower() and a != a.upper():
+            return False
+        a = a.lower()
+        sep = a.rfind("1")
+        if sep != 2 or len(a) > 90 or len(a) < sep + 7:
+            return False
+        data = [_BECH32.find(c) for c in a[sep + 1:]]
+        if -1 in data:
+            return False
+        hrp = a[:sep]
+        const = _bech32_polymod([ord(c) >> 5 for c in hrp] + [0] + [ord(c) & 31 for c in hrp] + data)
+        version = data[0]
+        if version > 16 or const != (1 if version == 0 else 0x2BC830A3):
+            return False
+        prog = _convertbits(data[1:-6], 5, 8)
+        if prog is None or not 2 <= len(prog) <= 40:
+            return False
+        return version != 0 or len(prog) in (20, 32)
+    if a[:1] in ("1", "3") and 26 <= len(a) <= 35:
+        n = 0
+        for c in a:
+            i = _B58.find(c)
+            if i < 0:
+                return False
+            n = n * 58 + i
+        if n.bit_length() > 200:
+            return False
+        raw = n.to_bytes(25, "big")
+        leading_ones = len(a) - len(a.lstrip("1"))
+        leading_zeros = len(raw) - len(raw.lstrip(b"\0"))
+        if leading_ones != leading_zeros:
+            return False
+        if hashlib.sha256(hashlib.sha256(raw[:-4]).digest()).digest()[:4] != raw[-4:]:
+            return False
+        return (raw[0] == 0 and a[0] == "1") or (raw[0] == 5 and a[0] == "3")
+    return False
+
+
+def validate_pool(data: Any, existing: dict | None = None) -> tuple[dict | None, str | None, list[str]]:
+    """Fiche de pool (SPEC § 5). Retourne (pool, erreur, avertissements)."""
+    warnings: list[str] = []
+    if not isinstance(data, dict):
+        return None, "Corps JSON invalide.", warnings
+    name = str(data.get("name") or "").strip()
+    if not 1 <= len(name) <= 60:
+        return None, "Nom du pool requis (60 caractères max).", warnings
+    coin = str(data.get("coin") or "").strip().upper()
+    if not RE_COIN.match(coin):
+        return None, "Asset requis : son symbole, ex. BTC, BCH, DGB.", warnings
+    mode = str(data.get("mode") or "")
+    if mode not in POOL_MODES:
+        return None, "Type requis : Solo ou Partagé.", warnings
+    host, port_in_host, err = clean_stratum_host(data.get("host"))
+    if err:
+        return None, err, warnings
+    try:
+        port = int(data.get("port") or port_in_host or 0)
+    except (TypeError, ValueError):
+        port = 0
+    if not 1 <= port <= 65535:
+        return None, "Port du pool requis (1 à 65535), ex. 3333.", warnings
+    account = str(data.get("account") or "").strip()
+    if not account or len(account) > 200 or re.search(r"\s", account):
+        return None, ("Adresse de paiement requise, sans espace." if mode == "solo"
+                      else "Compte requis (identifiant sur le pool ou adresse), sans espace."), warnings
+    add_worker = data.get("add_worker", True) is not False
+    if add_worker and "." in account:
+        return None, ("Le worker du mineur est ajouté automatiquement : saisissez le compte sans « .worker », "
+                      "ou décochez « Ajouter le worker du mineur »."), warnings
+    if mode == "solo":
+        address = account.split(".")[0]
+        if coin == "BTC" and not is_btc_address(address):
+            return None, ("Adresse Bitcoin invalide (somme de contrôle incorrecte). En solo, le compte doit être "
+                          "votre adresse de paiement : en cas d'erreur, un bloc trouvé serait perdu."), warnings
+        if coin != "BTC" and (len(address) < 20 or not address.isalnum()):
+            warnings.append(f"En solo, le compte est normalement votre adresse {coin} : vérifiez-la, "
+                            "le cockpit ne sait contrôler que les adresses Bitcoin.")
+    password = str(data.get("password") if data.get("password") not in (None, "") else "x")
+    if len(password) > 64 or re.search(r"\s", password):
+        return None, "Mot de passe stratum invalide (64 caractères max, sans espace).", warnings
+    pid = existing["id"] if existing else str(data.get("id") or "")
+    if not RE_ID.match(pid):
+        pid = secrets.token_hex(4)
+    return {"id": pid, "name": name, "coin": coin, "mode": mode, "host": host, "port": port,
+            "account": account, "password": password, "add_worker": add_worker}, None, warnings
+
+
+def stratum_user(pool: dict, worker: str) -> str:
+    """Utilisateur stratum envoyé au mineur : compte.worker, ou le compte seul (axeos D-009)."""
+    return f"{pool['account']}.{worker}" if pool.get("add_worker", True) else pool["account"]
+
+
+def detect_pool(pools: list[dict], url: str, port: int | None, user: str, worker: str) -> str | None:
+    """Fiche correspondant à une config stratum lue sur le mineur : hôte et port, puis
+    utilisateur exact, puis même compte avec un autre worker."""
+    host, port_in_url, _ = clean_stratum_host(url)
+    if not host:
+        return None
+    port = port or port_in_url
+    same = [p for p in pools if p["host"] == host and p["port"] == port]
+    for p in same:
+        if user == stratum_user(p, worker):
+            return p["id"]
+    for p in same:
+        if user == p["account"] or user.startswith(p["account"] + "."):
+            return p["id"]
+    return None
 
 
 # ======================== MINEURS (API AxeOS) ========================
@@ -217,6 +399,31 @@ def fetch_info(host: str, timeout: float = MINER_TIMEOUT) -> dict:
     return info
 
 
+WRITE_ROUTES = {("PATCH", "/api/system"), ("POST", "/api/system/restart")}
+
+
+def send_to_miner(host: str, method: str, path: str, body: dict | None = None,
+                  timeout: float = MINER_TIMEOUT) -> int:
+    """Seules écritures faites sur un mineur : changer la config stratum, redémarrer (SPEC § 7)."""
+    if (method, path) not in WRITE_ROUTES:
+        raise MinerError(f"écriture non autorisée : {method} {path}")
+    data = json.dumps(body).encode("utf-8") if body is not None else None
+    req = urllib.request.Request(  # noqa: S310 — schéma http fixé, hôte validé par clean_miner_host
+        f"http://{host}{path}", data=data, method=method,
+        headers={"Content-Type": "application/json", "User-Agent": f"axeos-cockpit/{__version__}"},
+    )
+    try:
+        with _OPENER.open(req, timeout=timeout) as resp:
+            resp.read(MAX_MINER_RESPONSE)
+            return resp.status
+    except urllib.error.HTTPError as e:
+        raise MinerError(f"le mineur a refusé ({method} {path} : HTTP {e.code})") from e
+    except TimeoutError as e:
+        raise MinerError("ne répond pas (délai dépassé)") from e
+    except (urllib.error.URLError, OSError) as e:
+        raise MinerError(f"injoignable ({getattr(e, 'reason', e)})") from e
+
+
 def _num(v: Any) -> float | None:
     try:
         x = float(v)
@@ -269,13 +476,15 @@ def normalize_info(info: dict) -> dict:
 
 # ======================== ÉTAT DU COCKPIT ========================
 class Cockpit:
-    def __init__(self, config_path: Path, fetch=fetch_info):
+    def __init__(self, config_path: Path, fetch=fetch_info, send=send_to_miner):
         self.config_path = config_path
         self.config = load_config(config_path)
         self.status: dict[str, dict] = {}
         self.lock = threading.RLock()
         self.token = secrets.token_urlsafe(32)
         self.fetch = fetch
+        self.send = send
+        self.switches: dict[str, dict] = {}
         self.stop = threading.Event()
         self.allow_shutdown = True
         self.shutdown_requested = threading.Event()
@@ -333,6 +542,7 @@ class Cockpit:
                 return 404, {"error": "Mineur inconnu."}
             self.config["miners"].remove(existing)
             self.status.pop(mid, None)
+            self.switches.pop(mid, None)
             self._save()
         return 200, {"deleted": mid}
 
@@ -359,6 +569,146 @@ class Cockpit:
             return 502, {"error": f"Mineur {host} : {e}."}
         return 200, {"host": host, "info": normalize_info(info)}
 
+    # ---------- pools ----------
+    def find_pool(self, pid: str) -> dict | None:
+        with self.lock:
+            return next((p for p in self.config["pools"] if p["id"] == pid), None)
+
+    def _pool_conflict(self, p: dict, exclude: str | None = None) -> str | None:
+        for x in self.config["pools"]:
+            if x["id"] != exclude and (x["host"], x["port"], x["account"]) == (p["host"], p["port"], p["account"]):
+                return f"La fiche « {x['name']} » a déjà cet hôte, ce port et ce compte."
+        return None
+
+    def add_pool(self, data: Any) -> tuple[int, dict]:
+        p, err, warnings = validate_pool(data)
+        if err:
+            return 400, {"error": err}
+        with self.lock:
+            if len(self.config["pools"]) >= MAX_POOLS:
+                return 409, {"error": f"{MAX_POOLS} pools au maximum."}
+            conflict = self._pool_conflict(p)
+            if conflict:
+                return 409, {"error": conflict}
+            while any(x["id"] == p["id"] for x in self.config["pools"]):
+                p["id"] = secrets.token_hex(4)
+            self.config["pools"].append(p)
+            self._save()
+        return 201, {"pool": p, "warnings": warnings}
+
+    def update_pool(self, pid: str, data: Any) -> tuple[int, dict]:
+        with self.lock:
+            existing = self.find_pool(pid)
+            if not existing:
+                return 404, {"error": "Pool inconnu."}
+            p, err, warnings = validate_pool(data, existing=existing)
+            if err:
+                return 400, {"error": err}
+            conflict = self._pool_conflict(p, exclude=pid)
+            if conflict:
+                return 409, {"error": conflict}
+            self.config["pools"][self.config["pools"].index(existing)] = p
+            self._save()
+        return 200, {"pool": p, "warnings": warnings}
+
+    def delete_pool(self, pid: str) -> tuple[int, dict]:
+        with self.lock:
+            existing = self.find_pool(pid)
+            if not existing:
+                return 404, {"error": "Pool inconnu."}
+            self.config["pools"].remove(existing)
+            self._save()
+        return 200, {"deleted": pid}
+
+    # ---------- bascule ----------
+    def apply(self, mid: str, data: Any) -> tuple[int, dict]:
+        """Envoie le pool principal (et, si demandé, le pool de secours) au mineur, puis le
+        redémarre. Seul un mineur déclaré peut être reconfiguré (axeos D-006)."""
+        if not isinstance(data, dict):
+            return 400, {"error": "Corps JSON invalide."}
+        with self.lock:
+            miner = self.find(mid)
+            if not miner:
+                return 404, {"error": "Mineur inconnu."}
+            miner = dict(miner)
+            primary = self.find_pool(str(data.get("primary") or ""))
+            fallback_id = data.get("fallback") or None
+            fallback = self.find_pool(str(fallback_id)) if fallback_id else None
+            st = self.status.get(mid) or {}
+            switching = self.switches.get(mid)
+        if not primary:
+            return 400, {"error": "Choisissez le pool principal."}
+        if fallback_id and not fallback:
+            return 400, {"error": "Pool de secours inconnu."}
+        if not st.get("online"):
+            return 409, {"error": "Mineur hors ligne : impossible de le reconfigurer maintenant."}
+        if fallback and (st.get("info") or {}).get("fallback") is None:
+            return 400, {"error": "Ce firmware n'a pas de pool de secours."}
+        if switching and switching["state"] == "restarting":
+            return 409, {"error": "Une bascule est déjà en cours sur ce mineur."}
+
+        payload = {"stratumURL": primary["host"], "stratumPort": primary["port"],
+                   "stratumUser": stratum_user(primary, miner["worker"]), "stratumPassword": primary["password"]}
+        expected = {"primary": [primary["host"], primary["port"], payload["stratumUser"]], "fallback": None}
+        if fallback:
+            payload.update(fallbackStratumURL=fallback["host"], fallbackStratumPort=fallback["port"],
+                           fallbackStratumUser=stratum_user(fallback, miner["worker"]),
+                           fallbackStratumPassword=fallback["password"])
+            expected["fallback"] = [fallback["host"], fallback["port"], payload["fallbackStratumUser"]]
+        try:
+            self.send(miner["host"], "PATCH", "/api/system", payload)
+        except MinerError as e:
+            return 502, {"error": f"Mineur {miner['name']} : {e}. Rien n'a été changé."}
+        restart_error = None
+        try:
+            self.send(miner["host"], "POST", "/api/system/restart", None)
+        except MinerError as e:
+            # Le mineur coupe souvent la connexion en redémarrant : pas forcément une erreur.
+            restart_error = str(e)
+        now = time.time()
+        sw = {"state": "restarting", "started_at": now, "deadline": now + SWITCH_GRACE, "finished_at": None,
+              "primary_name": primary["name"], "fallback_name": fallback["name"] if fallback else None,
+              "expected": expected, "restart_error": restart_error}
+        with self.lock:
+            self.switches[mid] = sw
+        print(f"[BASCULE] {miner['name']} -> {primary['name']}"
+              + (f" (secours : {fallback['name']})" if fallback else ""))
+        return 202, {"switch": self._public_switch(sw)}
+
+    @staticmethod
+    def _public_switch(sw: dict | None) -> dict | None:
+        if not sw:
+            return None
+        return {k: sw[k] for k in ("state", "started_at", "deadline", "finished_at", "primary_name",
+                                   "fallback_name", "restart_error")}
+
+    @staticmethod
+    def _matches(info: dict, expected: dict) -> bool:
+        def same(cur: dict | None, exp: list | None) -> bool:
+            if exp is None:
+                return True
+            if not cur:
+                return False
+            return [clean_stratum_host(cur.get("url"))[0], cur.get("port"), cur.get("user")] == exp
+        return same(info.get("primary"), expected["primary"]) and same(info.get("fallback"), expected["fallback"])
+
+    def _update_switch(self, mid: str, entry: dict, now: float) -> None:
+        sw = self.switches.get(mid)
+        if not sw:
+            return
+        if sw["state"] == "restarting":
+            # Une lecture faite juste après l'envoi peut encore montrer l'ancienne config :
+            # on ne confirme qu'avec une réponse arrivée après le redémarrage demandé.
+            if entry["online"] and entry["info"] and now - sw["started_at"] > 3 and self._matches(entry["info"],
+                                                                                                    sw["expected"]):
+                sw.update(state="confirmed", finished_at=now)
+                print(f"[BASCULE] Confirmée : {sw['primary_name']}")
+            elif now > sw["deadline"]:
+                sw.update(state="unconfirmed", finished_at=now)
+                print(f"[BASCULE] Non confirmée après {int(SWITCH_GRACE)} s : {sw['primary_name']}")
+        elif sw["finished_at"] and now - sw["finished_at"] > SWITCH_KEEP:
+            self.switches.pop(mid, None)
+
     # ---------- lecture d'état ----------
     def _poll_one(self, m: dict) -> None:
         now = time.time()
@@ -373,6 +723,7 @@ class Cockpit:
         with self.lock:
             if self.find(m["id"]) and self.find(m["id"])["host"] == m["host"]:
                 self.status[m["id"]] = entry
+                self._update_switch(m["id"], entry, now)
 
     def poll_once(self) -> None:
         miners = self.miners()
@@ -394,9 +745,22 @@ class Cockpit:
                 print(f"[SUIVI] Erreur : {e}", file=sys.stderr)
             self.stop.wait(max(0.5, interval - (time.monotonic() - started)))
 
+    def _detected(self, m: dict, st: dict | None) -> dict:
+        info = (st or {}).get("info") or {}
+        out = {"primary": None, "fallback": None}
+        for key in out:
+            cur = info.get(key)
+            if cur and cur.get("url"):
+                out[key] = detect_pool(self.config["pools"], cur["url"], cur.get("port"), cur.get("user") or "",
+                                       m["worker"])
+        return out
+
     def state(self) -> dict:
         with self.lock:
-            miners = [{**m, "status": self.status.get(m["id"])} for m in self.config["miners"]]
+            miners = [{**m, "status": self.status.get(m["id"]),
+                       "detected": self._detected(m, self.status.get(m["id"])),
+                       "switch": self._public_switch(self.switches.get(m["id"]))}
+                      for m in self.config["miners"]]
             pools = [dict(p) for p in self.config["pools"]]
         return {"version": __version__, "poll_interval": POLL_INTERVAL, "miners": miners, "pools": pools,
                 "can_shutdown": self.allow_shutdown, "now": time.time()}
@@ -531,6 +895,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return
         c = self.cockpit
         m = re.fullmatch(r"/api/miners/([a-f0-9]{8})", path)
+        pm = re.fullmatch(r"/api/pools/([a-f0-9]{8})", path)
+        am = re.fullmatch(r"/api/miners/([a-f0-9]{8})/apply", path)
         if method == "POST" and path == "/api/miners/test":
             status, out = c.test_host(data)
         elif method == "POST" and path == "/api/miners":
@@ -541,6 +907,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
             status, out = c.update_miner(m.group(1), data)
         elif method == "DELETE" and m:
             status, out = c.delete_miner(m.group(1))
+        elif method == "POST" and am:
+            status, out = c.apply(am.group(1), data)
+        elif method == "POST" and path == "/api/pools":
+            status, out = c.add_pool(data)
+        elif method == "PUT" and pm:
+            status, out = c.update_pool(pm.group(1), data)
+        elif method == "DELETE" and pm:
+            status, out = c.delete_pool(pm.group(1))
         elif method == "POST" and path == "/api/shutdown":
             if not c.allow_shutdown:
                 status, out = 403, {"error": "Arrêt depuis la page désactivé (Docker : arrêtez le conteneur)."}

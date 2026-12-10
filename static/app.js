@@ -6,6 +6,13 @@ const REFRESH_MS = 5000;
 const THEMES = ['auto', 'light', 'dark'];
 const THEME_LABELS = { auto: 'auto', light: 'clair', dark: 'sombre' };
 const THEME_KEY = 'axeos-cockpit:theme';
+const MODE_LABELS = { solo: 'Solo', partage: 'Partagé' };
+const MODE_HELP = {
+  solo: 'Solo : si un de vos mineurs trouve un bloc, la récompense entière va à votre adresse ; sinon, rien. '
+    + 'Pour un petit mineur, l\'attente moyenne d\'un bloc se compte en années, voire en siècles.',
+  partage: 'Partagé : le pool répartit ses gains entre les mineurs, au prorata du travail fourni. '
+    + 'Gains petits mais réguliers ; vérifiez le seuil de paiement et les frais du pool.',
+};
 
 const $ = (id) => document.getElementById(id);
 const nf2 = new Intl.NumberFormat('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -13,8 +20,10 @@ const nf0 = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 0 });
 
 const state = {
   data: null,
-  editingId: null,
-  lastTest: null, // { host, ok }
+  tab: 'tab-overview',
+  editingId: null,      // mineur en cours de modification (Paramétrage)
+  editingPoolId: null,  // pool en cours de modification
+  lastTest: null,
   firstLoad: true,
 };
 
@@ -34,10 +43,20 @@ function h(tag, attrs = {}, ...children) {
   return node;
 }
 
+// replaceChildren transforme null en texte « null » : on filtre d'abord.
+function fill(el, ...kids) {
+  el.replaceChildren(...kids.flat().filter((k) => k !== null && k !== undefined && k !== false));
+}
+
 function announce(msg) {
   const live = $('live');
   live.textContent = '';
   setTimeout(() => { live.textContent = msg; }, 30);
+}
+
+function showError(id, msg) {
+  $(id).textContent = msg || '';
+  $(id).classList.toggle('hidden', !msg);
 }
 
 async function api(path, { method = 'GET', body } = {}) {
@@ -78,6 +97,15 @@ function stratumLabel(p) {
   return p.port ? `${p.url}:${p.port}` : p.url;
 }
 
+const pools = () => (state.data ? state.data.pools : []);
+const poolById = (id) => pools().find((p) => p.id === id) || null;
+const minerById = (id) => (state.data ? state.data.miners.find((m) => m.id === id) : null) || null;
+const stratumUser = (pool, worker) => (pool.add_worker ? `${pool.account}.${worker}` : pool.account);
+
+function modeBadge(mode) {
+  return h('span', { class: `badge badge-${mode}` }, MODE_LABELS[mode] || mode);
+}
+
 // ---------- thème ----------
 function readTheme() {
   try {
@@ -102,15 +130,47 @@ $('theme-toggle').addEventListener('click', () => {
 });
 
 // ---------- onglets ----------
-const tabs = () => [...document.querySelectorAll('[role="tab"]')];
+// Vue d'ensemble, un onglet par mineur, Pools, Paramétrage. Les onglets des mineurs
+// partagent le panneau #panel-miner, rempli selon le mineur choisi.
+let tabsKey = null;
+
+function tabDefs() {
+  const miners = state.data ? state.data.miners : [];
+  return [
+    { id: 'tab-overview', label: 'Vue d\'ensemble', panel: 'panel-overview' },
+    ...miners.map((m) => ({ id: `tab-m-${m.id}`, label: m.name, panel: 'panel-miner', miner: m.id })),
+    { id: 'tab-pools', label: 'Pools', panel: 'panel-pools' },
+    { id: 'tab-setup', label: 'Paramétrage', panel: 'panel-setup' },
+  ];
+}
+
+function buildTabs() {
+  const defs = tabDefs();
+  const key = JSON.stringify(defs.map((d) => [d.id, d.label]));
+  if (key === tabsKey) return;
+  const hadFocus = document.activeElement && document.activeElement.getAttribute('role') === 'tab';
+  tabsKey = key;
+  if (!defs.some((d) => d.id === state.tab)) state.tab = 'tab-overview';
+  fill($('tablist'), ...defs.map((d) => h('button', {
+    role: 'tab', id: d.id, type: 'button', 'aria-controls': d.panel, 'data-miner': d.miner || null,
+  }, d.label)));
+  selectTab(state.tab, hadFocus);
+}
 
 function selectTab(id, focus = false) {
-  for (const t of tabs()) {
-    const on = t.id === id;
+  state.tab = id;
+  const defs = tabDefs();
+  const current = defs.find((d) => d.id === id) || defs[0];
+  for (const t of document.querySelectorAll('[role="tab"]')) {
+    const on = t.id === current.id;
     t.setAttribute('aria-selected', String(on));
     t.tabIndex = on ? 0 : -1;
-    $(t.getAttribute('aria-controls')).hidden = !on;
     if (on && focus) t.focus();
+  }
+  for (const p of ['panel-overview', 'panel-miner', 'panel-pools', 'panel-setup']) $(p).hidden = p !== current.panel;
+  if (current.miner) {
+    $('panel-miner').setAttribute('aria-labelledby', current.id);
+    renderMinerPanel(true);
   }
 }
 
@@ -119,7 +179,7 @@ $('tablist').addEventListener('click', (e) => {
   if (t) selectTab(t.id);
 });
 $('tablist').addEventListener('keydown', (e) => {
-  const list = tabs();
+  const list = [...document.querySelectorAll('[role="tab"]')];
   const i = list.indexOf(document.activeElement);
   if (i < 0) return;
   let j = null;
@@ -138,32 +198,46 @@ $('skip-link').addEventListener('click', (e) => {
   $('contenu').focus();
 });
 
-// ---------- vue d'ensemble ----------
+// ---------- affichage d'un pool en cours ----------
 function statusPill(st) {
   if (!st) return h('span', { class: 'pill pill-wait' }, 'En attente');
   return st.online ? h('span', { class: 'pill pill-ok' }, 'En ligne') : h('span', { class: 'pill pill-off' }, 'Hors ligne');
 }
 
-function poolLine(label, p, extra) {
-  const lab = stratumLabel(p);
+function poolLine(label, cur, poolId, extra) {
+  const lab = stratumLabel(cur);
+  if (!lab) return h('div', {}, h('dt', {}, label), h('dd', { class: 'muted' }, 'non configuré'));
+  const pool = poolById(poolId);
   return h('div', {},
     h('dt', {}, label),
-    h('dd', {}, lab ? [lab, extra, h('span', { class: 'user' }, p.user || '—')] : h('span', { class: 'muted' }, 'non configuré')));
+    h('dd', {},
+      pool ? [h('strong', {}, pool.name), ' ', modeBadge(pool.mode), ' ', h('span', { class: 'badge' }, pool.coin)] : lab,
+      extra,
+      h('span', { class: 'user' }, pool ? `${lab} · ${cur.user || '—'}` : (cur.user || '—'))));
 }
 
+function currentLines(m) {
+  const info = m.status && m.status.info;
+  if (!info) return [];
+  const det = m.detected || {};
+  const used = (yes) => (yes ? h('span', { class: 'pill pill-ok' }, 'utilisé') : null);
+  return [
+    poolLine('Principal', info.primary, det.primary, used(info.using_fallback === false)),
+    info.fallback === null
+      ? h('div', {}, h('dt', {}, 'Secours'), h('dd', { class: 'muted' }, 'firmware sans pool de secours'))
+      : poolLine('Secours', info.fallback, det.fallback, info.using_fallback ? h('span', { class: 'pill pill-warn' }, 'utilisé') : null),
+  ];
+}
+
+// ---------- vue d'ensemble ----------
 function renderCard(m, now) {
   const st = m.status;
   const info = st && st.info;
   const model = info ? [info.model, info.asic_model].filter(Boolean).join(' · ') : '';
-  const fallbackLine = !info
-    ? null
-    : info.fallback === null
-      ? h('div', {}, h('dt', {}, 'Secours'), h('dd', { class: 'muted' }, 'firmware sans pool de secours'))
-      : poolLine('Secours', info.fallback, info.using_fallback ? h('span', { class: 'pill pill-warn' }, 'utilisé') : null);
   return h('article', { class: 'panel card', 'aria-labelledby': `card-${m.id}` },
     h('div', { class: 'card-head' },
       h('div', {},
-        h('h3', { id: `card-${m.id}` }, m.name),
+        h('h3', { id: `card-${m.id}` }, h('button', { class: 'linklike', type: 'button', onclick: () => selectTab(`tab-m-${m.id}`, true) }, m.name)),
         h('p', { class: 'muted' }, [m.host, model].filter(Boolean).join(' — '))),
       statusPill(st)),
     info ? h('dl', { class: 'metrics' },
@@ -171,26 +245,292 @@ function renderCard(m, now) {
       h('div', { class: 'metric' }, h('dt', {}, 'Shares OK / rej.'),
         h('dd', {}, `${info.shares_accepted ?? '—'} / ${info.shares_rejected ?? '—'}`)),
       h('div', { class: 'metric' }, h('dt', {}, 'Allumé depuis'), h('dd', {}, fmtUptime(info.uptime_s)))) : null,
-    info ? h('dl', { class: 'pool-lines' },
-      poolLine('Principal', info.primary, info.using_fallback === false ? h('span', { class: 'pill pill-ok' }, 'utilisé') : null),
-      fallbackLine) : null,
+    info ? h('dl', { class: 'pool-lines' }, currentLines(m)) : null,
+    switchLine(m.switch),
     st && !st.online ? h('p', { class: 'error' }, `${st.error} — dernière réponse : ${fmtAgo(st.last_ok_at, now)}.`) : null);
+}
+
+function switchLine(sw) {
+  if (!sw) return null;
+  if (sw.state === 'restarting') return h('p', { class: 'switch restarting' }, `Bascule vers « ${sw.primary_name} » : redémarrage du mineur…`);
+  if (sw.state === 'confirmed') return h('p', { class: 'switch ok' }, `Bascule confirmée : le mineur est sur « ${sw.primary_name} ».`);
+  return h('p', { class: 'switch ko' }, `Bascule vers « ${sw.primary_name} » non confirmée après 2 minutes : vérifiez dans l'interface AxeOS du mineur.`);
 }
 
 function renderOverview() {
   const { miners, now } = state.data;
   $('overview-empty').classList.toggle('hidden', miners.length > 0);
-  $('cards').replaceChildren(...miners.map((m) => renderCard(m, now)));
+  fill($('cards'), ...miners.map((m) => renderCard(m, now)));
 }
 
-// ---------- paramétrage ----------
+// ---------- onglet d'un mineur ----------
+let minerFormKey = null;
+
+function currentMinerId() {
+  const t = document.getElementById(state.tab);
+  return t ? t.dataset.miner : null;
+}
+
+function renderMinerPanel(force = false) {
+  const m = minerById(currentMinerId());
+  if (!m) return;
+  const info = m.status && m.status.info;
+  const model = info ? [info.model, info.asic_model, info.version && `firmware ${info.version}`].filter(Boolean).join(' · ') : '';
+  fill($('miner-head'), 
+    h('div', {}, h('h2', {}, m.name), h('p', { class: 'muted' }, [m.host, `worker ${m.worker}`, model].filter(Boolean).join(' — '))),
+    h('div', { class: 'head-right' }, statusPill(m.status), info ? h('span', { class: 'muted' }, fmtHashrate(info.hashrate_ghs)) : null));
+  fill($('miner-current'), ...(info ? currentLines(m) : [h('p', { class: 'muted' }, 'En attente de la première lecture du mineur…')]));
+  renderImport(m);
+  renderSwitchStatus(m);
+
+  // Le formulaire n'est reconstruit que si le mineur ou la liste des pools change :
+  // les choix en cours et le focus ne sautent pas toutes les 5 s.
+  const key = JSON.stringify([m.id, m.worker, info ? info.fallback === null : 'x', pools().map((p) => [p.id, p.name, p.coin, p.mode])]);
+  if (force || key !== minerFormKey) {
+    minerFormKey = key;
+    buildApplyForm(m);
+  }
+}
+
+function buildApplyForm(m) {
+  const info = m.status && m.status.info;
+  const list = pools();
+  const option = (p) => h('option', { value: p.id }, `${p.name} — ${p.coin} · ${MODE_LABELS[p.mode]}`);
+  showError('apply-error', '');
+  $('apply-nopool').classList.toggle('hidden', list.length > 0);
+  fill($('apply-nopool'), ...(list.length ? [] : [
+    'Aucun pool enregistré. ',
+    h('button', { class: 'linklike', type: 'button', onclick: () => selectTab('tab-pools', true) }, 'Ajouter un pool'),
+    ' d\'abord (ou importez le pool actuel du mineur à gauche).']));
+  const primary = $('apply-primary');
+  fill(primary, ...list.map(option));
+  const det = m.detected || {};
+  if (det.primary) primary.value = det.primary;
+  primary.disabled = !list.length;
+
+  const fb = $('apply-fallback');
+  const noFallback = info && info.fallback === null;
+  fill(fb, h('option', { value: '' }, noFallback ? 'Non pris en charge par ce firmware' : 'Ne pas changer'), ...(noFallback ? [] : list.map(option)));
+  fb.disabled = noFallback || !list.length;
+  fb.value = '';
+  $('btn-apply').disabled = !list.length;
+  updatePreview();
+}
+
+function updatePreview() {
+  const m = minerById(currentMinerId());
+  const p = poolById($('apply-primary').value);
+  const f = poolById($('apply-fallback').value);
+  if (!m || !p) {
+    fill($('apply-preview'), );
+    return;
+  }
+  const line = (label, pool) => h('p', {}, h('span', { class: 'muted' }, `${label} : `),
+    h('code', {}, `stratum+tcp://${pool.host}:${pool.port}`), ' · utilisateur ', h('code', {}, stratumUser(pool, m.worker)));
+  fill($('apply-preview'), 
+    h('p', { class: 'preview-title' }, 'Le mineur recevra :'),
+    line('Principal', p),
+    f ? line('Secours', f) : null,
+    h('p', { class: 'mode-help' }, MODE_HELP[p.mode]));
+}
+
+$('apply-primary').addEventListener('change', updatePreview);
+$('apply-fallback').addEventListener('change', updatePreview);
+
+function renderImport(m) {
+  const box = $('miner-import');
+  const info = m.status && m.status.info;
+  const det = m.detected || {};
+  const missing = [];
+  if (info && info.primary && info.primary.url && !det.primary) missing.push(['principal', info.primary]);
+  if (info && info.fallback && info.fallback.url && !det.fallback) missing.push(['de secours', info.fallback]);
+  box.classList.toggle('hidden', !missing.length);
+  fill(box, ...missing.map(([label, cur]) => h('p', {},
+    `Le pool ${label} actuel (${stratumLabel(cur)}) n'est pas dans votre liste. `,
+    h('button', { class: 'btn btn-small', type: 'button', onclick: () => importPool(m, cur) }, 'L\'ajouter aux pools'))));
+}
+
+function importPool(m, cur) {
+  // Le mot de passe n'est jamais relu sur un mineur (axeos D-014) : « x » par défaut.
+  const user = cur.user || '';
+  const dot = user.lastIndexOf('.');
+  const hasWorker = dot > 0;
+  resetPoolForm();
+  pf('name').value = cur.url;
+  pf('host').value = cur.url;
+  pf('port').value = cur.port || '';
+  pf('account').value = hasWorker ? user.slice(0, dot) : user;
+  pf('add_worker').checked = hasWorker;
+  pf('password').value = 'x';
+  updateModeFields();
+  $('pool-form-title').textContent = 'Ajouter le pool actuel du mineur';
+  showWarning(`Repris de « ${m.name} ». Complétez l'asset et le type, vérifiez le compte. `
+    + 'Le mot de passe n\'est pas lisible sur le mineur : « x » par défaut, à corriger si votre pool en demande un autre.');
+  selectTab('tab-pools');
+  pf('coin').focus();
+}
+
+function renderSwitchStatus(m) {
+  const box = $('switch-status');
+  const sw = m.switch;
+  box.classList.toggle('hidden', !sw);
+  box.className = `switch-status${sw ? ` ${sw.state}` : ' hidden'}`;
+  if (!sw) return fill(box, );
+  fill(box, switchLine(sw), sw.state === 'restarting' && sw.restart_error
+    ? h('p', { class: 'muted' }, `Redémarrage : ${sw.restart_error} (souvent normal, le mineur coupe la connexion en redémarrant).`) : null);
+}
+
+$('apply-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  showError('apply-error', '');
+  const m = minerById(currentMinerId());
+  const p = poolById($('apply-primary').value);
+  const f = poolById($('apply-fallback').value);
+  if (!m || !p) return;
+  const lines = [`Envoyer à « ${m.name} » :`, `• principal : ${p.name} (${p.host}:${p.port}, ${stratumUser(p, m.worker)})`];
+  if (f) lines.push(`• secours : ${f.name} (${f.host}:${f.port}, ${stratumUser(f, m.worker)})`);
+  lines.push('', 'Le mineur va redémarrer : environ 30 s sans miner.');
+  if (!window.confirm(lines.join('\n'))) return;
+  $('btn-apply').disabled = true;
+  try {
+    await api(`/api/miners/${m.id}/apply`, { method: 'POST', body: { primary: p.id, fallback: f ? f.id : null } });
+    announce(`Configuration envoyée à ${m.name}, redémarrage en cours.`);
+    await refresh();
+  } catch (err) {
+    showError('apply-error', err.message);
+  } finally {
+    $('btn-apply').disabled = !pools().length;
+  }
+});
+
+// ---------- pools ----------
+const poolForm = $('pool-form');
+const pf = (n) => poolForm.elements.namedItem(n);
+const poolMode = () => (poolForm.querySelector('input[name="mode"]:checked') || {}).value || 'solo';
+
+function showWarning(msg) {
+  $('pool-form-warning').textContent = msg || '';
+  $('pool-form-warning').classList.toggle('hidden', !msg);
+}
+
+function updateModeFields() {
+  const solo = poolMode() === 'solo';
+  $('mode-help').textContent = MODE_HELP[poolMode()];
+  $('account-label').textContent = solo ? 'Adresse de paiement' : 'Compte sur le pool';
+  $('hint-account').textContent = solo
+    ? 'Votre adresse sur la chaîne minée (vérifiée pour Bitcoin). Une erreur ici ferait perdre un bloc trouvé.'
+    : 'Identifiant de votre compte chez le pool, ou votre adresse selon le pool.';
+}
+
+function resetPoolForm() {
+  state.editingPoolId = null;
+  poolForm.reset();
+  pf('password').value = 'x';
+  $('pool-form-title').textContent = 'Ajouter un pool';
+  showError('pool-form-error', '');
+  showWarning('');
+  updateModeFields();
+}
+
+function editPool(p) {
+  resetPoolForm();
+  state.editingPoolId = p.id;
+  pf('name').value = p.name;
+  poolForm.querySelector(`input[name="mode"][value="${p.mode}"]`).checked = true;
+  pf('coin').value = p.coin;
+  pf('host').value = p.host;
+  pf('port').value = p.port;
+  pf('account').value = p.account;
+  pf('add_worker').checked = p.add_worker;
+  pf('password').value = p.password;
+  updateModeFields();
+  $('pool-form-title').textContent = `Modifier « ${p.name} »`;
+  pf('name').focus();
+}
+
+async function deletePool(p) {
+  if (!window.confirm(`Supprimer le pool « ${p.name} » de la liste ?\nLes mineurs ne sont pas modifiés.`)) return;
+  try {
+    await api(`/api/pools/${p.id}`, { method: 'DELETE' });
+    if (state.editingPoolId === p.id) resetPoolForm();
+    announce(`Pool « ${p.name} » supprimé.`);
+    await refresh();
+  } catch (err) {
+    showError('pool-form-error', err.message);
+  }
+}
+
+poolForm.addEventListener('change', (e) => {
+  if (e.target.name === 'mode') updateModeFields();
+});
+poolForm.querySelector('input[name="host"]').addEventListener('blur', () => {
+  // « stratum+tcp://hôte:port » collé : le port passe dans son champ.
+  const m = /^(?:[a-z0-9+.-]+:\/\/)?([^/:\s]+):(\d{1,5})/i.exec(pf('host').value.trim());
+  if (m) {
+    pf('host').value = m[1];
+    if (!pf('port').value) pf('port').value = m[2];
+  }
+});
+$('btn-pool-cancel').addEventListener('click', resetPoolForm);
+
+poolForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  showError('pool-form-error', '');
+  showWarning('');
+  const body = {
+    name: pf('name').value.trim(),
+    mode: poolMode(),
+    coin: pf('coin').value.trim(),
+    host: pf('host').value.trim(),
+    port: parseInt(pf('port').value, 10) || null,
+    account: pf('account').value.trim(),
+    add_worker: pf('add_worker').checked,
+    password: pf('password').value.trim() || 'x',
+  };
+  try {
+    const r = state.editingPoolId
+      ? await api(`/api/pools/${state.editingPoolId}`, { method: 'PUT', body })
+      : await api('/api/pools', { method: 'POST', body });
+    announce(state.editingPoolId ? `Pool « ${r.pool.name} » modifié.` : `Pool « ${r.pool.name} » ajouté.`);
+    resetPoolForm();
+    if (r.warnings && r.warnings.length) showWarning(r.warnings.join(' '));
+    await refresh();
+  } catch (err) {
+    showError('pool-form-error', err.message);
+  }
+});
+
+let poolListKey = null;
+
+function renderPoolList() {
+  const list = pools();
+  const usage = {};
+  for (const m of state.data.miners) {
+    for (const [k, label] of [['primary', 'principal'], ['fallback', 'secours']]) {
+      const id = m.detected && m.detected[k];
+      if (id) (usage[id] = usage[id] || []).push(`${m.name} (${label})`);
+    }
+  }
+  const key = JSON.stringify([list, usage]);
+  if (key === poolListKey) return;
+  poolListKey = key;
+  if (!list.length) {
+    fill($('pool-list'), h('li', { class: 'muted' }, 'Aucun pool. Remplissez le formulaire, ou importez le pool actuel depuis l\'onglet d\'un mineur.'));
+    return;
+  }
+  fill($('pool-list'), ...list.map((p) => h('li', {},
+    h('div', { class: 'who' },
+      h('strong', {}, p.name, ' ', modeBadge(p.mode), ' ', h('span', { class: 'badge' }, p.coin)),
+      h('span', {}, `${p.host}:${p.port} · ${p.account}${p.add_worker ? '.‹worker›' : ''}`),
+      h('span', {}, usage[p.id] ? `Utilisé par : ${usage[p.id].join(', ')}` : 'Utilisé par aucun mineur')),
+    h('div', { class: 'row-actions' },
+      h('button', { class: 'btn btn-small', type: 'button', onclick: () => editPool(p), 'aria-label': `Modifier ${p.name}` }, 'Modifier'),
+      h('button', { class: 'btn btn-small btn-danger', type: 'button', onclick: () => deletePool(p), 'aria-label': `Supprimer ${p.name}` }, 'Supprimer')))));
+}
+
+// ---------- paramétrage des mineurs ----------
 const form = $('miner-form');
 const field = (n) => form.elements.namedItem(n);
-
-function formError(msg) {
-  $('miner-form-error').textContent = msg || '';
-  $('miner-form-error').classList.toggle('hidden', !msg);
-}
 
 function resetForm() {
   state.editingId = null;
@@ -198,7 +538,7 @@ function resetForm() {
   form.reset();
   $('miner-form-title').textContent = 'Ajouter un mineur';
   $('test-result').classList.add('hidden');
-  formError('');
+  showError('miner-form-error', '');
 }
 
 function editMiner(m) {
@@ -215,7 +555,7 @@ function showTestResult(ok, payload) {
   const box = $('test-result');
   box.classList.remove('hidden');
   if (!ok) {
-    box.replaceChildren(h('p', { class: 'ko' }, `Échec : ${payload}`));
+    fill(box, h('p', { class: 'ko' }, `Échec : ${payload}`));
     return;
   }
   const i = payload.info;
@@ -227,13 +567,13 @@ function showTestResult(ok, payload) {
     ['Compte', i.primary.user || '—'],
     ['Secours', i.fallback ? stratumLabel(i.fallback) || 'non configuré' : 'firmware sans pool de secours'],
   ];
-  box.replaceChildren(
+  fill(box, 
     h('p', { class: 'ok' }, `Mineur trouvé${i.hostname ? ` : ${i.hostname}` : ''}`),
     ...rows.map(([k, v]) => h('p', {}, h('span', { class: 'muted' }, `${k} : `), v)));
 }
 
 async function testMiner() {
-  formError('');
+  showError('miner-form-error', '');
   const host = field('host').value.trim();
   const btn = $('btn-test');
   btn.disabled = true;
@@ -256,15 +596,11 @@ async function testMiner() {
 
 async function saveMiner(e) {
   e.preventDefault();
-  formError('');
-  const body = {
-    name: field('name').value.trim(),
-    host: field('host').value.trim(),
-    worker: field('worker').value.trim(),
-  };
+  showError('miner-form-error', '');
+  const body = { name: field('name').value.trim(), host: field('host').value.trim(), worker: field('worker').value.trim() };
   const tested = state.lastTest && state.lastTest.ok
     && state.lastTest.host === body.host.toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
-  const unchangedHost = state.editingId && state.data.miners.find((m) => m.id === state.editingId)?.host === body.host;
+  const unchangedHost = state.editingId && minerById(state.editingId)?.host === body.host;
   if (!tested && !unchangedHost
     && !window.confirm('Ce mineur n\'a pas répondu au test (ou n\'a pas été testé).\nL\'enregistrer quand même ?')) {
     return;
@@ -276,7 +612,7 @@ async function saveMiner(e) {
     resetForm();
     await refresh();
   } catch (err) {
-    formError(err.message);
+    showError('miner-form-error', err.message);
   }
 }
 
@@ -288,7 +624,7 @@ async function deleteMiner(m) {
     announce(`Mineur « ${m.name} » retiré.`);
     await refresh();
   } catch (err) {
-    formError(err.message);
+    showError('miner-form-error', err.message);
   }
 }
 
@@ -302,7 +638,7 @@ async function moveMiner(idx, delta) {
     await refresh();
     document.querySelector(`[data-move="${ids[j]}:${delta}"]`)?.focus();
   } catch (err) {
-    formError(err.message);
+    showError('miner-form-error', err.message);
   }
 }
 
@@ -310,16 +646,15 @@ let lastListKey = null;
 
 function renderMinerList() {
   const { miners } = state.data;
-  // Ne reconstruit la liste que si elle change : le focus clavier n'est pas perdu toutes les 5 s.
   const key = JSON.stringify(miners.map(({ id, name, host, worker }) => [id, name, host, worker]));
   if (key === lastListKey) return;
   lastListKey = key;
   const list = $('miner-list');
   if (!miners.length) {
-    list.replaceChildren(h('li', { class: 'muted' }, 'Aucun mineur. Remplissez le formulaire puis « Tester ».'));
+    fill(list, h('li', { class: 'muted' }, 'Aucun mineur. Remplissez le formulaire puis « Tester ».'));
     return;
   }
-  list.replaceChildren(...miners.map((m, i) => h('li', {},
+  fill(list, ...miners.map((m, i) => h('li', {},
     h('div', { class: 'who' }, h('strong', {}, m.name), h('span', {}, `${m.host} · worker ${m.worker}`)),
     h('div', { class: 'row-actions' },
       h('button', { class: 'btn btn-small', type: 'button', onclick: () => editMiner(m), 'aria-label': `Modifier ${m.name}` }, 'Modifier'),
@@ -343,12 +678,11 @@ async function stopCockpit() {
   try {
     await api('/api/shutdown', { method: 'POST', body: {} });
   } catch (err) {
-    $('global-error').textContent = `Arrêt impossible : ${err.message}`;
-    $('global-error').classList.remove('hidden');
+    showError('global-error', `Arrêt impossible : ${err.message}`);
     return;
   }
   clearInterval(refreshTimer);
-  for (const id of ['panel-overview', 'panel-setup', 'global-error']) $(id).hidden = true;
+  for (const id of ['panel-overview', 'panel-miner', 'panel-pools', 'panel-setup', 'global-error']) $(id).hidden = true;
   document.querySelector('.tabs').hidden = true;
   $('btn-stop').classList.add('hidden');
   const c = $('conn');
@@ -365,8 +699,7 @@ function setConn(ok, msg) {
   const c = $('conn');
   c.className = `pill ${ok ? 'pill-ok' : 'pill-off'}`;
   c.textContent = ok ? 'Cockpit connecté' : 'Cockpit injoignable';
-  $('global-error').textContent = msg || '';
-  $('global-error').classList.toggle('hidden', !msg);
+  showError('global-error', msg);
 }
 
 async function refresh() {
@@ -379,14 +712,16 @@ async function refresh() {
   }
   $('app-version').textContent = `v${state.data.version}`;
   $('btn-stop').classList.toggle('hidden', !state.data.can_shutdown);
+  if (state.firstLoad && !state.data.miners.length) state.tab = 'tab-setup';
+  state.firstLoad = false;
+  buildTabs();
   renderOverview();
+  renderPoolList();
   renderMinerList();
-  if (state.firstLoad) {
-    state.firstLoad = false;
-    if (!state.data.miners.length) selectTab('tab-setup');
-  }
+  if (currentMinerId()) renderMinerPanel();
 }
 
 applyTheme(readTheme());
+resetPoolForm();
 refresh();
 refreshTimer = setInterval(refresh, REFRESH_MS);

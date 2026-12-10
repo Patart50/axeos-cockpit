@@ -24,6 +24,11 @@ class FakeMiner:
         self.info = info
         self.status = 200
         self.raw: bytes | None = None
+        self.patches: list[dict] = []
+        self.restarts = 0
+        self.patch_status = 200
+        self.apply_on_restart = True   # le mineur prend la nouvelle config au redémarrage
+        self._pending: dict = {}
         fake = self
 
         class H(http.server.BaseHTTPRequestHandler):
@@ -38,6 +43,41 @@ class FakeMiner:
                 body = fake.raw if fake.raw is not None else json.dumps(fake.info).encode()
                 self.send_response(fake.status)
                 self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def _read(self):
+                n = int(self.headers.get("Content-Length") or 0)
+                return json.loads(self.rfile.read(n) or b"{}")
+
+            def do_PATCH(self):  # noqa: N802
+                body = self._read()
+                if self.path != "/api/system" or fake.patch_status != 200:
+                    self.send_response(fake.patch_status if self.path == "/api/system" else 404)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                fake.patches.append(body)
+                fake._pending.update(body)
+                self.send_response(200)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            def do_POST(self):  # noqa: N802
+                self._read()
+                if self.path != "/api/system/restart":
+                    self.send_response(404)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                fake.restarts += 1
+                if fake.apply_on_restart:
+                    pending = {k: v for k, v in fake._pending.items() if "Password" not in k}
+                    fake.info = {**fake.info, **pending}
+                    fake._pending = {}
+                body = b"System will restart shortly."
+                self.send_response(200)
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
