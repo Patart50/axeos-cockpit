@@ -1,6 +1,6 @@
 # axeos-cockpit — Spécification v0.1
 
-État : v0.1 acceptée par Arnaud le 10 déc. 2026 ; J0 à J1 ter fusionnés, J1 quater (port du raccourci) en relecture. Un seul poste pour l'instant (axeos D-019). Décisions proposées par Claude à confirmer : axeos D-006, D-007, D-009, D-011, D-012, D-013, D-015. Décisions : `DECISIONS.md` (« axeos D-xxx »).
+État : v0.1 acceptée par Arnaud le 10 déc. 2026 ; J0 à J1 quater fusionnés, J2 (pools et bascule) en relecture. Un seul poste pour l'instant (axeos D-019). Décisions proposées par Claude à confirmer : axeos D-006, D-007, D-009, D-011, D-012, D-013, D-015. Décisions : `DECISIONS.md` (« axeos D-xxx »).
 
 ## 1. Objet
 

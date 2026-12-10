@@ -4,19 +4,20 @@ Dernière mise à jour : 10 déc. 2026 (J1 bis).
 
 ## État
 
-- J0 à J1 ter fusionnés (PR #1 à #4). J1 essayé sur le LV07 : fonctionne.
-- Raccourci Linux d'Arnaud (Python 3.14, `/usr/bin/python3.14`) : le journal de J1 ter a montré la vraie cause, le port 8090 déjà pris par un autre logiciel ; `--raccourci --port 8033` ne gardait pas le port. J1 quater en PR (branche `j1quater-port-raccourci`, v0.2.2) : le raccourci reprend `--port` et `--config` (D-021).
+- J0 à J1 quater fusionnés (PR #1 à #5) : serveur, paramétrage, Docker, raccourcis (port compris), bouton Arrêter. Raccourci validé par Arnaud.
+- J2 en PR (branche `j2-pools-bascule`, v0.3.0) : onglet Pools (Solo / Partagé, contrôle d'adresse BTC, D-022), onglet par mineur, bascule avec suivi (D-023), pool de secours, import du pool actuel (D-024). 129 tests ; parcours complet vérifié dans Chromium avec de faux mineurs (axe-core sans violation, clair et sombre).
+- Pas encore vérifié sur un vrai mineur : la bascule elle-même et l'écriture de `fallbackStratumPassword`.
 - Un seul poste pour l'instant ; code d'accès réseau reporté (D-019).
 - Décisions à confirmer : D-006, D-007, D-009, D-011, D-012, D-013, D-015.
 
 ## À faire par Arnaud
 
-1. Sur la branche de la PR : `python3 axeos_cockpit.py --raccourci --port 8033`, puis cliquer sur le raccourci.
-2. Fusionner la PR J1 quater si c'est réglé.
+1. Sur la branche de la PR : importer le pool actuel du LV07, créer un second pool, basculer, vérifier « Bascule confirmée » et la config dans l'interface AxeOS (pool de secours compris), puis revenir au pool d'origine.
+2. Fusionner la PR J2 si c'est bon.
 
 ## Ensuite (Claude)
 
-J2 : fiches de pools (Solo / Partagé, contrôle d'adresse BTC), import du pool actuel d'un mineur, onglet par mineur, bascule (`PATCH /api/system` puis `POST /api/system/restart`, suivi 120 s), pool de secours. Vérifier sur l'appareil que `fallbackStratumPassword` est accepté en écriture.
+J3 : regroupement par asset dans la Vue d'ensemble, bascule groupée (plusieurs mineurs cochés), import/export JSON des pools, page « À propos et limites » avec auteur, soutien, adresses de don et QR codes (D-011).
 
 ## Points d'attention
 
