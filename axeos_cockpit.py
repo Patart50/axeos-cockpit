@@ -17,6 +17,7 @@ import json
 import os
 import re
 import secrets
+import shlex
 import shutil
 import socket
 import subprocess
@@ -30,7 +31,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
-__version__ = "0.2.1"
+__version__ = "0.2.2"
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8090
@@ -678,11 +679,25 @@ def desktop_dir(home: Path, platform: str) -> Path:
     return home / "Desktop"
 
 
-def create_shortcuts(script: Path, python: Path, home: Path, platform: str = sys.platform) -> list[Path]:
+def _desktop_quote(arg: str) -> str:
+    """Argument d'une ligne Exec= (.desktop) : guillemets, et \\ " ` $ échappés."""
+    # « % » introduit un code de champ (%f, %u…) : il se double.
+    return '"' + re.sub(r'(["`$\\\\])', r"\\\1", arg).replace("%", "%%") + '"'
+
+
+def _bat_quote(arg: str) -> str:
+    if '"' in arg or "%" in arg:
+        raise ValueError(f"caractère non pris en charge dans un raccourci Windows : {arg!r}")
+    return f'"{arg}"'
+
+
+def create_shortcuts(script: Path, python: Path, home: Path, platform: str = sys.platform,
+                     extra_args: list[str] | None = None) -> list[Path]:
     """Crée le raccourci de lancement pour ce système. Retourne les fichiers créés.
     Le cockpit se lance sans fenêtre de console quand c'est possible : on l'arrête
     par le bouton « Arrêter » de la page (axeos D-017)."""
     script, python = script.resolve(), python.resolve()
+    args = [str(python), str(script), "--journal", *(extra_args or [])]
     created: list[Path] = []
     desk = desktop_dir(home, platform)
     if platform == "win32":
@@ -691,19 +706,21 @@ def create_shortcuts(script: Path, python: Path, home: Path, platform: str = sys
         desk.mkdir(parents=True, exist_ok=True)
         target = desk / "axeos-cockpit.bat"
         # newline="" : sous Windows, write_text transformerait sinon \r\n en \r\r\n.
-        target.write_text(f'@echo off\r\nstart "" "{exe}" "{script}" --journal\r\n', encoding="utf-8", newline="")
+        cmd = " ".join(_bat_quote(a) for a in [str(exe), *args[1:]])
+        target.write_text(f'@echo off\r\nstart "" {cmd}\r\n', encoding="utf-8", newline="")
         created.append(target)
     elif platform == "darwin":
         desk.mkdir(parents=True, exist_ok=True)
         target = desk / "axeos-cockpit.command"
-        target.write_text(f'#!/bin/sh\nexec "{python}" "{script}" --journal\n', encoding="utf-8")
+        target.write_text(f"#!/bin/sh\nexec {shlex.join(args)}\n", encoding="utf-8")
         target.chmod(0o755)
         created.append(target)
     else:
         icon = script.parent / "static" / "icone.svg"
         entry = ("[Desktop Entry]\nType=Application\nName=axeos-cockpit\n"
                  "Comment=Gérer les pools de vos mineurs AxeOS\n"
-                 f'Exec="{python}" "{script}" --journal\nIcon={icon}\nTerminal=false\nCategories=Utility;Network;\n')
+                 f'Exec={" ".join(_desktop_quote(a) for a in args)}\n'
+                 f"Icon={icon}\nTerminal=false\nCategories=Utility;Network;\n")
         apps = home / ".local" / "share" / "applications"
         for d in (apps, desk):
             if d is desk and not d.is_dir():
@@ -781,12 +798,19 @@ def _run(args: argparse.Namespace) -> int:
     script = Path(__file__).resolve()
     if args.raccourci:
         try:
-            files = create_shortcuts(script, Path(sys.executable), Path.home())
-        except OSError as e:
+            # Le raccourci garde les options données ici : --port et --config (axeos D-021).
+            extra: list[str] = []
+            if args.port != DEFAULT_PORT:
+                extra += ["--port", str(args.port)]
+            if args.config:
+                extra += ["--config", str(Path(args.config).expanduser().resolve())]
+            files = create_shortcuts(script, Path(sys.executable), Path.home(), extra_args=extra)
+        except (OSError, ValueError) as e:
             print(f"Raccourci impossible à créer ({e}).", file=sys.stderr)
             return 5
         for f in files:
             print(f"Raccourci créé : {f}")
+        print(f"Il ouvrira le cockpit sur http://127.0.0.1:{args.port}/")
         return 0
     config_path = Path(args.config).expanduser() if args.config else script.parent / DEFAULT_CONFIG
     try:

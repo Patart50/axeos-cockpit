@@ -2,6 +2,11 @@
 
 Format : [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), versions [SemVer](https://semver.org/lang/fr/).
 
+## [0.2.2] — J1 quater, port du raccourci
+
+### Corrigé
+- `--raccourci` ignorait `--port` et `--config` : le raccourci les reprend maintenant (`python3 axeos_cockpit.py --raccourci --port 8033`). Utile quand le port 8090 est déjà pris par un autre logiciel.
+
 ## [0.2.1] — J1 ter, raccourci Linux
 
 ### Corrigé

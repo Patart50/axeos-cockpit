@@ -4,16 +4,15 @@ Dernière mise à jour : 10 déc. 2026 (J1 bis).
 
 ## État
 
-- J0, J1, J1 bis fusionnés (PR #1 à #3). J1 essayé sur le LV07 : fonctionne.
-- Le raccourci Linux créé par J1 bis « ne fait rien » chez Arnaud (créé, autorisé à l'exécution). Le serveur démarre bien sans terminal (test ajouté) ; cause la plus probable : navigateur non ouvert par `webbrowser`. J1 ter en PR (branche `j1ter-raccourci-journal`, v0.2.1) : `xdg-open` d'abord, journal `--journal` (D-020). Cause réelle à confirmer avec le journal d'Arnaud.
+- J0 à J1 ter fusionnés (PR #1 à #4). J1 essayé sur le LV07 : fonctionne.
+- Raccourci Linux d'Arnaud (Python 3.14, `/usr/bin/python3.14`) : le journal de J1 ter a montré la vraie cause, le port 8090 déjà pris par un autre logiciel ; `--raccourci --port 8033` ne gardait pas le port. J1 quater en PR (branche `j1quater-port-raccourci`, v0.2.2) : le raccourci reprend `--port` et `--config` (D-021).
 - Un seul poste pour l'instant ; code d'accès réseau reporté (D-019).
 - Décisions à confirmer : D-006, D-007, D-009, D-011, D-012, D-013, D-015.
 
 ## À faire par Arnaud
 
-1. Sur la branche de la PR : recréer le raccourci (`python3 axeos_cockpit.py --raccourci`), cliquer dessus.
-2. Si rien ne s'ouvre : essayer `http://127.0.0.1:8090/` à la main, et envoyer le contenu de `axeos-cockpit.log` (à côté de `config.json`), plus la distribution et l'environnement de bureau (GNOME, KDE…).
-3. Fusionner la PR J1 ter si c'est réglé.
+1. Sur la branche de la PR : `python3 axeos_cockpit.py --raccourci --port 8033`, puis cliquer sur le raccourci.
+2. Fusionner la PR J1 quater si c'est réglé.
 
 ## Ensuite (Claude)
 
