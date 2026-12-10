@@ -1,0 +1,15 @@
+# Configuration locale : IP des mineurs, adresses, comptes de pool. Jamais versionnée.
+config.json
+config.json.tmp
+*.local.json
+
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.venv/
+venv/
+dist/
+build/
+*.egg-info/
+.DS_Store
