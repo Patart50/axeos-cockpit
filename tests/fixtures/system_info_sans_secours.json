@@ -1,0 +1,12 @@
+{
+ "hashRate": 480.5,
+ "stratumURL": "pool.example.org",
+ "stratumPort": 3333,
+ "stratumUser": "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4.bitaxe",
+ "sharesAccepted": 12,
+ "sharesRejected": 1,
+ "ASICModel": "BM1366",
+ "deviceModel": "Ultra",
+ "version": "v2.0.0",
+ "uptimeSeconds": 600
+}

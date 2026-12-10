@@ -15,9 +15,28 @@ def test_defaults_listen_locally():
     assert args.config == "config.json"
 
 
-def test_main_ok(capsys):
-    assert ac.main([]) == 0
-    assert "J0" in capsys.readouterr().out
+def test_main_refuses_broken_config(tmp_path):
+    bad = tmp_path / "config.json"
+    bad.write_text("{", encoding="utf-8")
+    assert ac.main(["--config", str(bad), "--no-browser"]) == 3
+
+
+def test_main_port_taken(tmp_path):
+    import socket
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    s.listen()
+    try:
+        port = s.getsockname()[1]
+        assert ac.main(["--config", str(tmp_path / "c.json"), "--port", str(port), "--no-browser"]) == 4
+    finally:
+        s.close()
+
+
+def test_is_loopback():
+    assert ac.is_loopback("127.0.0.1") and ac.is_loopback("localhost")
+    assert not ac.is_loopback("0.0.0.0")  # noqa: S104
+    assert not ac.is_loopback("192.0.2.1")
 
 
 def test_main_rejects_bad_port():
