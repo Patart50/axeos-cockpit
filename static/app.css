@@ -485,3 +485,157 @@ footer.foot {
 .field-row .field {
   align-content: start;
 }
+
+/* ---------- J3 : cumul par pool, graphiques ---------- */
+.groups {
+  display: grid;
+  gap: 1.6rem;
+}
+.group {
+  display: grid;
+  gap: 0.8rem;
+}
+.group-head {
+  padding: 1rem 1.1rem;
+  display: grid;
+  grid-template-columns: minmax(220px, 1fr) minmax(320px, 2fr);
+  gap: 0.8rem 1.2rem;
+  align-items: start;
+}
+.group-title h2 {
+  display: inline;
+  font-size: 1.15rem;
+}
+.group-title .muted {
+  font-size: 0.85rem;
+  margin-top: 0.2rem;
+}
+.group-metrics {
+  grid-template-columns: repeat(3, 1fr);
+  margin: 0;
+}
+.group-chart {
+  grid-column: 1 / -1;
+}
+@media (max-width: 760px) {
+  .group-head {
+    grid-template-columns: 1fr;
+  }
+  .group-metrics {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+.charts {
+  margin-top: 1rem;
+}
+.charts-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.8rem;
+  flex-wrap: wrap;
+}
+.period {
+  display: flex;
+  gap: 0.3rem;
+  flex-wrap: wrap;
+}
+.period [aria-pressed='true'] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+}
+.charts-note {
+  font-size: 0.85rem;
+}
+.charts-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(420px, 1fr));
+  gap: 1.2rem;
+}
+@media (max-width: 520px) {
+  .charts-grid {
+    grid-template-columns: 1fr;
+  }
+}
+.chart {
+  margin: 0;
+  display: grid;
+  gap: 0.35rem;
+  min-width: 0;
+}
+.chart figcaption {
+  font-size: 0.88rem;
+}
+.chart-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+.chart-grid {
+  stroke: var(--rule);
+  stroke-width: 1;
+}
+.chart-label {
+  fill: var(--muted);
+  font-size: 11px;
+  font-family: var(--font-ui);
+  font-variant-numeric: tabular-nums;
+}
+.chart-line {
+  fill: none;
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.chart-line.s1 {
+  stroke: var(--series-1);
+}
+.chart-line.s2 {
+  stroke: var(--series-2);
+}
+.chart-marker {
+  stroke: var(--muted);
+  stroke-width: 1;
+  stroke-dasharray: 4 3;
+}
+.chart-summary {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-size: 0.8rem;
+  color: var(--muted);
+  display: grid;
+  gap: 0.15rem;
+}
+.swatch {
+  display: inline-block;
+  width: 0.8rem;
+  height: 3px;
+  margin-right: 0.35rem;
+  vertical-align: middle;
+  border-radius: 2px;
+}
+.swatch.s1 {
+  background: var(--series-1);
+}
+.swatch.s2 {
+  background: var(--series-2);
+}
+.chart-markers,
+.chart-empty {
+  font-size: 0.8rem;
+}
+.chart-table summary {
+  font-size: 0.8rem;
+  color: var(--accent);
+  cursor: pointer;
+}
+.chart-table table {
+  font-size: 0.8rem;
+}
+.chart-table th,
+.chart-table td {
+  padding: 0.25rem 0.5rem;
+}

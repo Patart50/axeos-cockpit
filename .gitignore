@@ -16,3 +16,8 @@ build/
 
 # Journal des lancements par raccourci (--journal)
 axeos-cockpit.log
+
+# Historique SQLite (axeos D-026)
+axeos-cockpit.db
+axeos-cockpit.db-wal
+axeos-cockpit.db-shm

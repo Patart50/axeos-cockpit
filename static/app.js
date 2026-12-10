@@ -1,6 +1,8 @@
 // axeos-cockpit — page du cockpit (module natif, sans build).
 // Licence AGPL-3.0. Créé par Arnaud (Patart50).
 
+import { lineChart } from './charts.js';
+
 const TOKEN = document.querySelector('meta[name="cockpit-token"]').content;
 const REFRESH_MS = 5000;
 const THEMES = ['auto', 'light', 'dark'];
@@ -17,6 +19,8 @@ const MODE_HELP = {
 const $ = (id) => document.getElementById(id);
 const nf2 = new Intl.NumberFormat('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const nf0 = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 0 });
+const nf1 = new Intl.NumberFormat('fr-FR', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+const PERIOD_LABELS = { '1h': '1 heure', '24h': '24 heures', '7d': '7 jours', '30d': '30 jours', '1y': '1 an' };
 
 const state = {
   data: null,
@@ -25,6 +29,7 @@ const state = {
   editingPoolId: null,  // pool en cours de modification
   lastTest: null,
   firstLoad: true,
+  period: '24h',
 };
 
 // ---------- utilitaires ----------
@@ -90,6 +95,38 @@ function fmtAgo(ts, now) {
   if (s < 60) return `il y a ${s} s`;
   if (s < 3600) return `il y a ${Math.round(s / 60)} min`;
   return `il y a ${Math.round(s / 3600)} h`;
+}
+
+function fmtDiff(d) {
+  if (!Number.isFinite(d) || d <= 0) return '—';
+  for (const [v, u] of [[1e15, 'P'], [1e12, 'T'], [1e9, 'G'], [1e6, 'M'], [1e3, 'k']]) if (d >= v) return `${nf2.format(d / v)} ${u}`;
+  return nf0.format(d);
+}
+
+function fmtMinutes(sec) {
+  return sec < 3600 ? `${Math.round(sec / 60)} min` : `${nf1.format(sec / 3600)} h`;
+}
+
+// ---------- historique ----------
+const historyCache = new Map();
+
+async function getHistory(query, maxAge = 55000) {
+  const c = historyCache.get(query);
+  if (c && Date.now() - c.at < maxAge) return c.data;
+  const data = await api(`/api/history?${query}`);
+  historyCache.set(query, { at: Date.now(), data });
+  return data;
+}
+
+function poolMarkers(points) {
+  const out = [];
+  for (let i = 1; i < points.length; i += 1) {
+    if (points[i].pool !== points[i - 1].pool) {
+      const p = poolById(points[i].pool);
+      out.push({ t: points[i].t, label: `Pool : ${p ? p.name : 'inconnu'}` });
+    }
+  }
+  return out;
 }
 
 function stratumLabel(p) {
@@ -257,10 +294,78 @@ function switchLine(sw) {
   return h('p', { class: 'switch ko' }, `Bascule vers « ${sw.primary_name} » non confirmée après 2 minutes : vérifiez dans l'interface AxeOS du mineur.`);
 }
 
+// Vue d'ensemble regroupée par pool réellement utilisé, avec cumul (SPEC § 15, axeos D-028).
+const groupCharts = new Map();   // clé du groupe -> { node, at }
+
+function groupsOf(miners) {
+  const map = new Map();
+  for (const p of pools()) map.set(p.id, { key: p.id, pool: p, miners: [] });
+  map.set('inconnu', { key: 'inconnu', pool: null, miners: [] });
+  for (const m of miners) map.get(m.pool_used && map.has(m.pool_used) ? m.pool_used : 'inconnu').miners.push(m);
+  return [...map.values()].filter((g) => g.miners.length);
+}
+
+function groupTotals(g) {
+  const t = { online: 0, ghs: 0, watts: 0, acc: 0, rej: 0, best: 0 };
+  for (const m of g.miners) {
+    const st = m.status;
+    if (!st || !st.online || !st.info) continue;
+    const i = st.info;
+    t.online += 1;
+    t.ghs += i.hashrate_ghs || 0;
+    t.watts += i.power_w || 0;
+    t.acc += i.shares_accepted || 0;
+    t.rej += i.shares_rejected || 0;
+    t.best = Math.max(t.best, i.best_session_diff || 0);
+  }
+  return t;
+}
+
+function groupChart(g) {
+  let entry = groupCharts.get(g.key);
+  if (!entry) {
+    entry = { node: h('div', { class: 'group-chart' }), at: 0 };
+    groupCharts.set(g.key, entry);
+  }
+  if (Date.now() - entry.at > 60000) {
+    entry.at = Date.now();
+    getHistory(`pool=${g.key}&period=24h`).then((hist) => {
+      const pts = hist.points;
+      fill(entry.node, lineChart({
+        title: 'Hashrate cumulé sur 24 h', unit: 'TH/s', times: pts.map((p) => p.t), range: [hist.start, hist.end],
+        series: [{ label: 'Hashrate', values: pts.map((p) => (p.hashrate === null ? null : p.hashrate / 1000)) }],
+        fmt: (v) => nf2.format(v), zero: true, gap: hist.bucket * 3, width: 1100, height: 170,
+      }));
+    }).catch(() => { entry.at = 0; });
+  }
+  return entry.node;
+}
+
+function renderGroup(g, now) {
+  const t = groupTotals(g);
+  const th = t.ghs / 1000;
+  const id = `group-${g.key}`;
+  return h('section', { class: 'group', 'aria-labelledby': id },
+    h('div', { class: 'panel group-head' },
+      h('div', { class: 'group-title' },
+        h('h2', { id }, g.pool ? g.pool.name : 'Pool inconnu'),
+        g.pool ? [' ', modeBadge(g.pool.mode), ' ', h('span', { class: 'badge' }, g.pool.coin)] : null,
+        h('p', { class: 'muted' }, g.pool ? `${g.pool.host}:${g.pool.port}` : 'Mineurs dont le pool n\'est pas dans la liste (onglet Pools).')),
+      h('dl', { class: 'metrics group-metrics' },
+        h('div', { class: 'metric' }, h('dt', {}, 'Mineurs en ligne'), h('dd', {}, `${t.online} / ${g.miners.length}`)),
+        h('div', { class: 'metric' }, h('dt', {}, 'Hashrate total'), h('dd', {}, fmtHashrate(t.ghs))),
+        h('div', { class: 'metric' }, h('dt', {}, 'Puissance'), h('dd', {}, t.watts ? `${nf1.format(t.watts)} W` : '—')),
+        h('div', { class: 'metric' }, h('dt', {}, 'Efficacité'), h('dd', {}, t.watts && th ? `${nf1.format(t.watts / th)} J/TH` : '—')),
+        h('div', { class: 'metric' }, h('dt', {}, 'Shares OK / rej.'), h('dd', {}, `${nf0.format(t.acc)} / ${nf0.format(t.rej)}`)),
+        h('div', { class: 'metric' }, h('dt', {}, 'Meilleure share'), h('dd', {}, fmtDiff(t.best)))),
+      groupChart(g)),
+    h('div', { class: 'cards' }, g.miners.map((m) => renderCard(m, now))));
+}
+
 function renderOverview() {
   const { miners, now } = state.data;
   $('overview-empty').classList.toggle('hidden', miners.length > 0);
-  fill($('cards'), ...miners.map((m) => renderCard(m, now)));
+  fill($('cards'), groupsOf(miners).map((g) => renderGroup(g, now)));
 }
 
 // ---------- onglet d'un mineur ----------
@@ -290,7 +395,52 @@ function renderMinerPanel(force = false) {
     minerFormKey = key;
     buildApplyForm(m);
   }
+  renderMinerCharts(force);
 }
+
+let chartsKey = null;
+let chartsAt = 0;
+
+async function renderMinerCharts(force = false) {
+  const m = minerById(currentMinerId());
+  if (!m) return;
+  const query = `miner=${m.id}&period=${state.period}`;
+  if (!force && query === chartsKey && Date.now() - chartsAt < 60000) return;
+  chartsKey = query;
+  chartsAt = Date.now();
+  for (const b of document.querySelectorAll('#period-buttons [data-period]')) {
+    b.setAttribute('aria-pressed', String(b.dataset.period === state.period));
+  }
+  let hist;
+  try {
+    hist = await getHistory(query, force ? 0 : 55000);
+  } catch (err) {
+    $('charts-note').textContent = `Historique indisponible : ${err.message}`;
+    return;
+  }
+  if (currentMinerId() !== m.id || chartsKey !== query) return;
+  const pts = hist.points;
+  const times = pts.map((p) => p.t);
+  const common = { times, range: [hist.start, hist.end], markers: poolMarkers(pts), gap: hist.bucket * 3 };
+  const col = (k, div = 1) => pts.map((p) => (p[k] === null || p[k] === undefined ? null : p[k] / div));
+  const best = Math.max(0, ...pts.map((p) => p.best || 0));
+  $('charts-note').textContent = pts.length
+    ? `${PERIOD_LABELS[state.period]} · un point = ${fmtMinutes(hist.bucket)} · meilleure share de la période : ${fmtDiff(best)}.`
+    : `Aucune donnée sur ${PERIOD_LABELS[state.period]} : le cockpit enregistre un point par minute tant qu'il tourne.`;
+  fill($('charts'),
+    lineChart({ ...common, title: 'Hashrate', unit: 'TH/s', series: [{ label: 'Hashrate', values: col('hashrate', 1000) }], fmt: (v) => nf2.format(v), zero: true }),
+    lineChart({ ...common, title: 'Températures', unit: '°C', series: [{ label: 'Puce', values: col('temp') }, { label: 'Régulateur (VR)', values: col('vr_temp') }], fmt: (v) => nf1.format(v) }),
+    lineChart({ ...common, title: 'Puissance', unit: 'W', series: [{ label: 'Puissance', values: col('power') }], fmt: (v) => nf1.format(v), zero: true }),
+    lineChart({ ...common, title: 'Efficacité', unit: 'J/TH', series: [{ label: 'Efficacité', values: col('efficiency') }], fmt: (v) => nf1.format(v) }),
+    lineChart({ ...common, title: 'Shares par intervalle', unit: 'shares', series: [{ label: 'Acceptées', values: col('acc') }, { label: 'Rejetées', values: col('rej') }], fmt: (v) => nf0.format(v), zero: true }));
+}
+
+$('period-buttons').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-period]');
+  if (!b) return;
+  state.period = b.dataset.period;
+  renderMinerCharts(true);
+});
 
 function buildApplyForm(m) {
   const info = m.status && m.status.info;
@@ -618,8 +768,9 @@ async function saveMiner(e) {
 
 async function deleteMiner(m) {
   if (!window.confirm(`Retirer « ${m.name} » du cockpit ?\nLe mineur lui-même n'est pas modifié.`)) return;
+  const purge = window.confirm(`Effacer aussi l'historique de « ${m.name} » ?\n(OK : effacer ; Annuler : le garder jusqu'à la purge d'un an.)`);
   try {
-    await api(`/api/miners/${m.id}`, { method: 'DELETE' });
+    await api(`/api/miners/${m.id}${purge ? '?history=1' : ''}`, { method: 'DELETE' });
     if (state.editingId === m.id) resetForm();
     announce(`Mineur « ${m.name} » retiré.`);
     await refresh();

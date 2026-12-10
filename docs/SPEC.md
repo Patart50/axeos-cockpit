@@ -1,6 +1,6 @@
 # axeos-cockpit — Spécification v0.2
 
-État : v0.2 proposée le 10 déc. 2026, après l'essai de J2 par Arnaud : ajoute l'historique SQLite, les graphiques, les stats de pool, la meilleure share, les blocs trouvés et la rentabilité (§ 13 à § 18). v0.1 (J0 à J2) livrée et fusionnée. Un seul poste (axeos D-019). Décisions à confirmer : axeos D-006, D-007, D-009, D-011 à D-013, D-015, D-025 à D-031.
+État : v0.2 proposée le 10 déc. 2026, après l'essai de J2 par Arnaud : ajoute l'historique SQLite, les graphiques, les stats de pool, la meilleure share, les blocs trouvés et la rentabilité (§ 13 à § 18). v0.1 (J0 à J2) livrée et fusionnée ; J3 en relecture. Un seul poste (axeos D-019). Décisions confirmées le 10 déc. 2026 (axeos D-032).
 
 ## 1. Objet
 

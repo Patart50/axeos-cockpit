@@ -4,17 +4,19 @@ Dernière mise à jour : 10 déc. 2026 (J1 bis).
 
 ## État
 
-- J0 à J2 fusionnés (PR #1 à #6, v0.3.0). J2 essayé par Arnaud sur son LV07 : tout fonctionne (bascule comprise).
-- Après l'essai, Arnaud demande les stats de pool comme son cockpit privé, des graphiques dans les onglets, le cumul par pool dans la Vue d'ensemble, un historique SQLite, la meilleure share, les blocs trouvés et la rentabilité. Spec v0.2 rédigée (§ 13 à § 18), décisions D-025 à D-031, nouveaux jalons J3 à J8.
+- J0 à J2 fusionnés (PR #1 à #6, v0.3.0), essayés par Arnaud sur son LV07 : tout fonctionne.
+- Spec v0.2 (PR #7, D-025 à D-031) acceptée par Arnaud ; toutes les décisions en attente confirmées (D-032).
+- J3 en PR (branche `j3-historique-graphiques`, v0.4.0, contient le commit de la spec) : historique SQLite (D-026, D-033), graphiques SVG dans l'onglet de chaque mineur (D-027), Vue d'ensemble regroupée par pool avec cumul et courbe 24 h (D-028). 139 tests ; vérifié dans Chromium avec 7 jours d'historique synthétique (axe-core sans violation, clair et sombre, mobile).
 - Un seul poste pour l'instant (D-019).
 
 ## À faire par Arnaud
 
-1. Relire la spec v0.2 (PR `spec-v02`) et dire « go » ; confirmer D-027, D-030, D-031.
+1. Fusionner la PR #7 (spec) puis la PR J3, ou directement la PR J3 (elle contient la spec).
+2. Laisser tourner le cockpit quelques heures pour voir les courbes se remplir.
 
 ## Ensuite (Claude)
 
-J3 : historique SQLite (D-026), graphiques SVG dans l'onglet de chaque mineur (D-027), Vue d'ensemble regroupée par pool avec cumul (D-028).
+J4 : stats de pool (SPEC § 16, D-029, D-030) : champ « URL de stats » et format par fiche, formats CKPool, Public-Pool, Miningcore, Offchain, « Autre (affichage brut) », guide F12, modèle d'issue. Demander à Arnaud des exemples de JSON (anonymisés) de ses pools.
 
 ## Points d'attention
 

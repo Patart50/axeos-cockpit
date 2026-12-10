@@ -40,7 +40,7 @@
           <p>Aucun mineur déclaré pour l'instant.</p>
           <button class="btn btn-primary" type="button" id="goto-setup">Déclarer un mineur</button>
         </div>
-        <div id="cards" class="cards"></div>
+        <div id="cards" class="groups"></div>
       </section>
 
       <!-- Un mineur (contenu selon l'onglet choisi) -->
@@ -72,6 +72,20 @@
             <div id="switch-status" class="switch-status hidden" role="status"></div>
           </form>
         </div>
+        <section class="panel block charts" aria-labelledby="charts-title">
+          <div class="charts-head">
+            <h3 id="charts-title">Historique</h3>
+            <div class="period" role="group" aria-label="Période affichée" id="period-buttons">
+              <button type="button" class="btn btn-small" data-period="1h">1 h</button>
+              <button type="button" class="btn btn-small" data-period="24h">24 h</button>
+              <button type="button" class="btn btn-small" data-period="7d">7 j</button>
+              <button type="button" class="btn btn-small" data-period="30d">30 j</button>
+              <button type="button" class="btn btn-small" data-period="1y">1 an</button>
+            </div>
+          </div>
+          <p id="charts-note" class="muted charts-note"></p>
+          <div id="charts" class="charts-grid"></div>
+        </section>
       </section>
 
       <!-- Pools -->

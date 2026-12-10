@@ -21,18 +21,20 @@ import secrets
 import shlex
 import shutil
 import socket
+import sqlite3
 import subprocess
 import sys
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import webbrowser
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8090
@@ -49,6 +51,12 @@ MAX_MINERS = 50
 MAX_POOLS = 100
 SWITCH_GRACE = 120.0     # s, délai pour constater une bascule (SPEC § 7)
 SWITCH_KEEP = 600.0      # s, durée d'affichage du résultat d'une bascule
+DB_NAME = "axeos-cockpit.db"
+DETAIL_DAYS = 30         # historique au détail minute (axeos D-026)
+HOURLY_DAYS = 365        # puis agrégé à l'heure
+MAINTENANCE_INTERVAL = 600.0
+PERIODS = {"1h": 3600, "24h": 86400, "7d": 7 * 86400, "30d": 30 * 86400, "1y": 365 * 86400}
+MAX_POINTS = 360         # points renvoyés par courbe
 CONFIG_VERSION = 1
 
 CONTENT_TYPES = {
@@ -424,6 +432,20 @@ def send_to_miner(host: str, method: str, path: str, body: dict | None = None,
         raise MinerError(f"injoignable ({getattr(e, 'reason', e)})") from e
 
 
+def parse_diff(raw: Any) -> float | None:
+    """'12.00M', '1.47G', 4840 -> nombre (difficulté d'une share)."""
+    if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+        return float(raw)
+    s = str(raw or "").strip().upper().replace(",", ".")
+    if not s:
+        return None
+    mult = {"K": 1e3, "M": 1e6, "G": 1e9, "T": 1e12, "P": 1e15, "E": 1e18}
+    try:
+        return float(s[:-1]) * mult[s[-1]] if s[-1] in mult else float(s)
+    except ValueError:
+        return None
+
+
 def _num(v: Any) -> float | None:
     try:
         x = float(v)
@@ -460,6 +482,9 @@ def normalize_info(info: dict) -> dict:
         "uptime_s": _int(info.get("uptimeSeconds")),
         "power_w": _num(info.get("power")),
         "temp_c": _num(info.get("temp")),
+        "vr_temp_c": _num(info.get("vrTemp")),
+        "best_session_diff": parse_diff(info.get("bestSessionDiff")),
+        "best_diff": parse_diff(info.get("bestDiff")),
         "primary": {
             "url": _str(info.get("stratumURL"), 253),
             "port": _int(info.get("stratumPort")),
@@ -474,11 +499,139 @@ def normalize_info(info: dict) -> dict:
     }
 
 
+# ======================== HISTORIQUE (SQLite) ========================
+class History:
+    """Historique des mineurs (SPEC § 13, axeos D-026) : un échantillon par mineur et par minute,
+    agrégé à l'heure au-delà de 30 jours, effacé au-delà d'un an. sqlite3 : bibliothèque standard."""
+
+    SCHEMA = """
+    CREATE TABLE IF NOT EXISTS samples (
+        miner_id TEXT NOT NULL, ts INTEGER NOT NULL,
+        hashrate REAL, temp REAL, vr_temp REAL, power REAL,
+        acc INTEGER, rej INTEGER, acc_delta INTEGER, rej_delta INTEGER,
+        best_session REAL, pool_id TEXT, using_fallback INTEGER,
+        PRIMARY KEY (miner_id, ts)
+    ) WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS hourly (
+        miner_id TEXT NOT NULL, ts INTEGER NOT NULL,
+        hashrate REAL, hashrate_min REAL, hashrate_max REAL, temp REAL, temp_max REAL,
+        vr_temp REAL, vr_temp_max REAL, power REAL, acc_delta INTEGER, rej_delta INTEGER,
+        best_session REAL, pool_id TEXT, n INTEGER,
+        PRIMARY KEY (miner_id, ts)
+    ) WITHOUT ROWID;
+    CREATE INDEX IF NOT EXISTS samples_pool ON samples (pool_id, ts);
+    CREATE INDEX IF NOT EXISTS hourly_pool ON hourly (pool_id, ts);
+    """
+
+    def __init__(self, path: Path):
+        self.path = path
+        self.lock = threading.Lock()
+        self.db = sqlite3.connect(str(path), check_same_thread=False, timeout=15, isolation_level=None)
+        self.db.execute("PRAGMA journal_mode=WAL")
+        self.db.execute("PRAGMA synchronous=NORMAL")
+        self.db.executescript(self.SCHEMA)
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
+        self.last: dict[str, tuple[int, int | None, int | None]] = {}   # mineur -> (minute, acc, rej)
+
+    def close(self) -> None:
+        with self.lock:
+            self.db.close()
+
+    def record(self, miner_id: str, info: dict, pool_id: str | None, now: float) -> bool:
+        """Écrit au plus un échantillon par minute. Retourne True si un échantillon est écrit."""
+        minute = int(now // 60 * 60)
+        prev = self.last.get(miner_id)
+        if prev and prev[0] == minute:
+            return False
+        acc, rej = info.get("shares_accepted"), info.get("shares_rejected")
+
+        def delta(cur, before):
+            if cur is None:
+                return None
+            if before is None:
+                return 0
+            return cur - before if cur >= before else cur     # compteur remis à zéro (redémarrage)
+        acc_d = delta(acc, prev[1] if prev else None)
+        rej_d = delta(rej, prev[2] if prev else None)
+        with self.lock:
+            self.db.execute(
+                "INSERT OR REPLACE INTO samples VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (miner_id, minute, info.get("hashrate_ghs"), info.get("temp_c"), info.get("vr_temp_c"),
+                 info.get("power_w"), acc, rej, acc_d, rej_d, info.get("best_session_diff"), pool_id,
+                 None if info.get("using_fallback") is None else int(bool(info.get("using_fallback")))))
+        self.last[miner_id] = (minute, acc, rej)
+        return True
+
+    def maintenance(self, now: float) -> None:
+        """Agrège à l'heure ce qui dépasse 30 jours, efface ce qui dépasse un an."""
+        cutoff = int(now - DETAIL_DAYS * 86400) // 3600 * 3600
+        with self.lock:
+            self.db.execute("BEGIN")
+            try:
+                self.db.execute("""
+                    INSERT OR REPLACE INTO hourly
+                    SELECT miner_id, ts / 3600 * 3600, AVG(hashrate), MIN(hashrate), MAX(hashrate),
+                           AVG(temp), MAX(temp), AVG(vr_temp), MAX(vr_temp), AVG(power),
+                           SUM(acc_delta), SUM(rej_delta), MAX(best_session),
+                           (SELECT s2.pool_id FROM samples s2 WHERE s2.miner_id = s.miner_id
+                              AND s2.ts / 3600 = s.ts / 3600 ORDER BY s2.ts DESC LIMIT 1),
+                           COUNT(*)
+                    FROM samples s WHERE ts < ? GROUP BY miner_id, ts / 3600""", (cutoff,))
+                self.db.execute("DELETE FROM samples WHERE ts < ?", (cutoff,))
+                self.db.execute("DELETE FROM hourly WHERE ts < ?", (int(now - HOURLY_DAYS * 86400),))
+                self.db.execute("COMMIT")
+            except Exception:
+                self.db.execute("ROLLBACK")
+                raise
+
+    def delete_miner(self, miner_id: str) -> None:
+        with self.lock:
+            self.db.execute("DELETE FROM samples WHERE miner_id = ?", (miner_id,))
+            self.db.execute("DELETE FROM hourly WHERE miner_id = ?", (miner_id,))
+        self.last.pop(miner_id, None)
+
+    def series(self, period: str, now: float, miner_id: str | None = None,
+               pool_key: str | None = None) -> dict:
+        """Courbe d'un mineur, ou cumul d'un pool (« inconnu » pour les mineurs sans fiche).
+        Points regroupés en au plus MAX_POINTS intervalles."""
+        span = PERIODS[period]
+        start = int(now - span)
+        bucket = max(60, -(-span // MAX_POINTS) // 60 * 60)
+        if miner_id is not None:
+            where, args = "miner_id = ?", [miner_id]
+        else:
+            where, args = ("pool_id IS NULL", []) if pool_key == "inconnu" else ("pool_id = ?", [pool_key])
+        points: dict[int, dict] = {}
+        with self.lock:
+            for table in ("samples", "hourly"):      # le détail minute d'abord : il prime
+                rows = self.db.execute(f"""
+                    SELECT b, SUM(hr), MAX(t), MAX(vt), SUM(pw), SUM(acc), SUM(rej), MAX(best), MAX(pool), COUNT(*)
+                    FROM (SELECT ts / ? * ? AS b, miner_id, AVG(hashrate) AS hr, AVG(temp) AS t,
+                                 AVG(vr_temp) AS vt, AVG(power) AS pw, SUM(acc_delta) AS acc,
+                                 SUM(rej_delta) AS rej, MAX(best_session) AS best, MAX(pool_id) AS pool
+                          FROM {table} WHERE {where} AND ts >= ? GROUP BY b, miner_id)
+                    GROUP BY b ORDER BY b""",  # noqa: S608 — nom de table fixé, valeurs en paramètres
+                    [bucket, bucket, *args, start]).fetchall()
+                for b, hr, t, vt, pw, acc, rej, best, pool, n in rows:
+                    if b in points:      # intervalle à cheval sur les deux tables : on garde le détail
+                        continue
+                    points[b] = {"t": b, "hashrate": hr, "temp": t, "vr_temp": vt, "power": pw,
+                                 "efficiency": (pw / (hr / 1000)) if pw and hr else None,
+                                 "acc": acc, "rej": rej, "best": best, "pool": pool, "miners": n}
+        return {"period": period, "bucket": bucket, "start": start, "end": int(now),
+                "points": [points[k] for k in sorted(points)]}
+
+
 # ======================== ÉTAT DU COCKPIT ========================
 class Cockpit:
-    def __init__(self, config_path: Path, fetch=fetch_info, send=send_to_miner):
+    def __init__(self, config_path: Path, fetch=fetch_info, send=send_to_miner, history: bool = True):
         self.config_path = config_path
         self.config = load_config(config_path)
+        self.history = History(config_path.parent / DB_NAME) if history else None
+        self.last_maintenance = 0.0
         self.status: dict[str, dict] = {}
         self.lock = threading.RLock()
         self.token = secrets.token_urlsafe(32)
@@ -535,7 +688,24 @@ class Cockpit:
         self.poll_async([m])
         return 200, {"miner": m}
 
-    def delete_miner(self, mid: str) -> tuple[int, dict]:
+    def history_series(self, query: dict) -> tuple[int, dict]:
+        if not self.history:
+            return 404, {"error": "Historique désactivé."}
+        period = query.get("period", "24h")
+        if period not in PERIODS:
+            return 400, {"error": "Période invalide (1h, 24h, 7d, 30d, 1y)."}
+        mid, pool = query.get("miner"), query.get("pool")
+        if mid:
+            if not self.find(mid):
+                return 404, {"error": "Mineur inconnu."}
+            return 200, self.history.series(period, time.time(), miner_id=mid)
+        if pool:
+            if pool != "inconnu" and not self.find_pool(pool):
+                return 404, {"error": "Pool inconnu."}
+            return 200, self.history.series(period, time.time(), pool_key=pool)
+        return 400, {"error": "Paramètre miner ou pool attendu."}
+
+    def delete_miner(self, mid: str, purge_history: bool = False) -> tuple[int, dict]:
         with self.lock:
             existing = self.find(mid)
             if not existing:
@@ -544,6 +714,8 @@ class Cockpit:
             self.status.pop(mid, None)
             self.switches.pop(mid, None)
             self._save()
+        if purge_history and self.history:
+            self.history.delete_miner(mid)
         return 200, {"deleted": mid}
 
     def reorder(self, data: Any) -> tuple[int, dict]:
@@ -721,9 +893,22 @@ class Cockpit:
             entry = {"online": False, "info": prev.get("info"), "error": str(e), "checked_at": now,
                      "last_ok_at": prev.get("last_ok_at")}
         with self.lock:
-            if self.find(m["id"]) and self.find(m["id"])["host"] == m["host"]:
-                self.status[m["id"]] = entry
-                self._update_switch(m["id"], entry, now)
+            if not (self.find(m["id"]) and self.find(m["id"])["host"] == m["host"]):
+                return
+            self.status[m["id"]] = entry
+            self._update_switch(m["id"], entry, now)
+            pool_used = self.pool_used(m, entry) if entry["online"] else None
+        if entry["online"] and self.history:
+            try:
+                self.history.record(m["id"], entry["info"], pool_used, now)
+            except sqlite3.Error as e:
+                print(f"[HISTORIQUE] Écriture impossible : {e}", file=sys.stderr)
+
+    def pool_used(self, m: dict, entry: dict | None) -> str | None:
+        """Fiche du pool sur lequel le mineur travaille vraiment (secours s'il l'utilise)."""
+        det = self._detected(m, entry)
+        info = (entry or {}).get("info") or {}
+        return det["fallback"] if info.get("using_fallback") else det["primary"]
 
     def poll_once(self) -> None:
         miners = self.miners()
@@ -743,6 +928,13 @@ class Cockpit:
                 self.poll_once()
             except Exception as e:  # une erreur imprévue ne doit pas arrêter le suivi
                 print(f"[SUIVI] Erreur : {e}", file=sys.stderr)
+            now = time.time()
+            if self.history and now - self.last_maintenance > MAINTENANCE_INTERVAL:
+                self.last_maintenance = now
+                try:
+                    self.history.maintenance(now)
+                except sqlite3.Error as e:
+                    print(f"[HISTORIQUE] Maintenance impossible : {e}", file=sys.stderr)
             self.stop.wait(max(0.5, interval - (time.monotonic() - started)))
 
     def _detected(self, m: dict, st: dict | None) -> dict:
@@ -759,6 +951,7 @@ class Cockpit:
         with self.lock:
             miners = [{**m, "status": self.status.get(m["id"]),
                        "detected": self._detected(m, self.status.get(m["id"])),
+                       "pool_used": self.pool_used(m, self.status.get(m["id"])),
                        "switch": self._public_switch(self.switches.get(m["id"]))}
                       for m in self.config["miners"]]
             pools = [dict(p) for p in self.config["pools"]]
@@ -880,6 +1073,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return
             if path == "/api/state":
                 return self._json(200, self.cockpit.state())
+            if path == "/api/history":
+                query = dict(urllib.parse.parse_qsl(self.path.split("?", 1)[1] if "?" in self.path else ""))
+                status, out = self.cockpit.history_series(query)
+                return self._json(status, out)
         self._error(404, "Introuvable.")
 
     do_HEAD = do_GET
@@ -906,7 +1103,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         elif method == "PUT" and m:
             status, out = c.update_miner(m.group(1), data)
         elif method == "DELETE" and m:
-            status, out = c.delete_miner(m.group(1))
+            purge = "history=1" in (self.path.split("?", 1)[1] if "?" in self.path else "")
+            status, out = c.delete_miner(m.group(1), purge_history=purge)
         elif method == "POST" and am:
             status, out = c.apply(am.group(1), data)
         elif method == "POST" and path == "/api/pools":
@@ -1234,6 +1432,8 @@ def _run(args: argparse.Namespace) -> int:
     finally:
         cockpit.stop.set()
         server.server_close()
+        if cockpit.history:
+            cockpit.history.close()
     return 0
 
 

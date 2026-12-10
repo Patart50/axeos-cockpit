@@ -2,6 +2,14 @@
 
 Format : [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), versions [SemVer](https://semver.org/lang/fr/).
 
+## [0.4.0] — J3, historique et graphiques
+
+### Ajouté
+- Historique SQLite (`axeos-cockpit.db`, à côté de `config.json`, aucune dépendance) : un point par mineur et par minute pendant 30 jours, puis un point par heure pendant un an.
+- Onglet de chaque mineur : graphiques du hashrate, des températures (puce et régulateur), de la puissance, de l'efficacité (J/TH) et des shares acceptées / rejetées, sur 1 h, 24 h, 7 j, 30 j ou 1 an. Changements de pool marqués en pointillés ; résumé texte et tableau des valeurs pour chaque graphique.
+- Vue d'ensemble regroupée par pool réellement utilisé : mineurs en ligne, hashrate total, puissance, efficacité, shares, meilleure share, courbe du hashrate cumulé sur 24 h.
+- Retirer un mineur propose d'effacer son historique.
+
 ## [0.3.0] — J2, pools et bascule
 
 ### Ajouté
