@@ -39,6 +39,12 @@ python3 axeos_cockpit.py --raccourci
 
 Crée un raccourci « axeos-cockpit » sur le bureau (et dans le menu des applications sous Linux). Sous Windows, il lance le cockpit sans fenêtre noire ; sous Linux GNOME, faites un clic droit sur l'icône puis « Autoriser le lancement » la première fois. Si vous avez téléchargé le dossier, vous pouvez aussi double-cliquer sur le fichier de votre système dans `lanceurs/`.
 
+Le port 8090 est déjà pris sur votre machine ? Donnez-en un autre au raccourci, il le gardera :
+
+```sh
+python3 axeos_cockpit.py --raccourci --port 8033
+```
+
 Double-cliquer alors que le cockpit tourne déjà rouvre simplement la page.
 
 **Le raccourci ne semble rien faire ?** Ouvrez `http://127.0.0.1:8090/` à la main : si la page s'affiche, le cockpit tourne et seul le navigateur ne s'est pas ouvert. Sinon, lisez `axeos-cockpit.log` à côté de `config.json` (dans le dossier du cockpit) : le raccourci y écrit ce qui s'est passé. Après une mise à jour, recréez le raccourci avec `--raccourci`.

@@ -27,7 +27,7 @@ def free_port() -> int:
 def test_shortcut_passes_journal(tmp_path):
     files = ac.create_shortcuts(ROOT / "axeos_cockpit.py", Path(sys.executable), tmp_path, platform="linux")
     exec_line = next(line for line in files[0].read_text(encoding="utf-8").splitlines() if line.startswith("Exec="))
-    assert exec_line.endswith(" --journal")
+    assert exec_line.endswith(" \"--journal\"")
 
 
 def test_open_browser_linux_prefers_xdg_open(monkeypatch):
@@ -96,3 +96,44 @@ def test_headless_launch_like_a_shortcut(tmp_path):
     finally:
         if proc.poll() is None:
             proc.kill()
+
+
+def _exec_line(files):
+    return next(line for line in files[0].read_text(encoding="utf-8").splitlines() if line.startswith("Exec="))
+
+
+def test_shortcut_keeps_port_and_config_linux(tmp_path):
+    files = ac.create_shortcuts(ROOT / "axeos_cockpit.py", Path(sys.executable), tmp_path, platform="linux",
+                                extra_args=["--port", "8033", "--config", "/home/moi/mes mineurs/config.json"])
+    assert _exec_line(files).endswith(' "--journal" "--port" "8033" "--config" "/home/moi/mes mineurs/config.json"')
+
+
+def test_desktop_quote_escapes():
+    assert ac._desktop_quote('/a "b"/$x`y`/100%') == '"/a \\"b\\"/\\$x\\`y\\`/100%%"'
+
+
+def test_shortcut_keeps_port_macos(tmp_path):
+    files = ac.create_shortcuts(ROOT / "axeos_cockpit.py", Path(sys.executable), tmp_path, platform="darwin",
+                                extra_args=["--port", "8033"])
+    assert files[0].read_text(encoding="utf-8").rstrip().endswith("--journal --port 8033")
+
+
+def test_shortcut_keeps_port_windows(tmp_path):
+    files = ac.create_shortcuts(tmp_path / "axeos_cockpit.py", tmp_path / "python.exe", tmp_path, platform="win32",
+                                extra_args=["--port", "8033"])
+    assert files[0].read_bytes().rstrip().endswith(b'"--journal" "--port" "8033"')
+
+
+def test_main_raccourci_passes_port(tmp_path, monkeypatch, capsys):
+    seen = {}
+    monkeypatch.setattr(ac, "create_shortcuts", lambda *a, **kw: seen.update(kw) or [tmp_path / "x.desktop"])
+    assert ac.main(["--raccourci", "--port", "8033", "--config", str(tmp_path / "c.json")]) == 0
+    assert seen["extra_args"] == ["--port", "8033", "--config", str((tmp_path / "c.json").resolve())]
+    assert "http://127.0.0.1:8033/" in capsys.readouterr().out
+
+
+def test_main_raccourci_default_port_adds_nothing(tmp_path, monkeypatch):
+    seen = {}
+    monkeypatch.setattr(ac, "create_shortcuts", lambda *a, **kw: seen.update(kw) or [])
+    assert ac.main(["--raccourci"]) == 0
+    assert seen["extra_args"] == []
