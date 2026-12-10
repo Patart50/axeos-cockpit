@@ -1,6 +1,6 @@
 # axeos-cockpit — Spécification v0.1
 
-État : v0.1 acceptée par Arnaud le 10 déc. 2026 ; J0 et J1 fusionnés, J1 bis (Docker, raccourcis, bouton Arrêter) en relecture. Décisions proposées par Claude à confirmer : axeos D-006, D-007, D-009, D-011, D-012, D-013, D-015. Décisions : `DECISIONS.md` (« axeos D-xxx »).
+État : v0.1 acceptée par Arnaud le 10 déc. 2026 ; J0, J1 et J1 bis fusionnés, J1 ter (raccourci Linux, journal) en relecture. Un seul poste pour l'instant (axeos D-019). Décisions proposées par Claude à confirmer : axeos D-006, D-007, D-009, D-011, D-012, D-013, D-015. Décisions : `DECISIONS.md` (« axeos D-xxx »).
 
 ## 1. Objet
 
@@ -96,6 +96,7 @@ Testé en v1 au minimum sur un LuckyMiner LV07 Pro. Tableau « Testé sur » dan
 - **J0** — spec, décisions, squelette du dépôt, LICENSE AGPL-3.0, CI.
 - **J1** — serveur, sécurité (§ 8), Paramétrage, lecture d'état, Vue d'ensemble en lecture seule.
 - **J1 bis** — Docker, raccourcis de lancement, bouton « Arrêter » (demande d'Arnaud après l'essai de J1).
+- **J1 ter** — raccourci Linux fiable (ouverture du navigateur par `xdg-open`) et journal `--journal` (axeos D-020).
 - **J2** — Pools (solo / partagé), onglet par mineur, bascule avec suivi, pool de secours.
 - **J3** — regroupement par asset, bascule groupée, import/export JSON, À propos et soutien.
 - **J4** — relecture, README (installation, compatibilité, sécurité), v1.0.0.

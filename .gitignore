@@ -13,3 +13,6 @@ dist/
 build/
 *.egg-info/
 .DS_Store
+
+# Journal des lancements par raccourci (--journal)
+axeos-cockpit.log
