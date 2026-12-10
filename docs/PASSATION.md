@@ -4,20 +4,17 @@ Dernière mise à jour : 10 déc. 2026 (J1 bis).
 
 ## État
 
-- J0 à J1 quater fusionnés (PR #1 à #5) : serveur, paramétrage, Docker, raccourcis (port compris), bouton Arrêter. Raccourci validé par Arnaud.
-- J2 en PR (branche `j2-pools-bascule`, v0.3.0) : onglet Pools (Solo / Partagé, contrôle d'adresse BTC, D-022), onglet par mineur, bascule avec suivi (D-023), pool de secours, import du pool actuel (D-024). 129 tests ; parcours complet vérifié dans Chromium avec de faux mineurs (axe-core sans violation, clair et sombre).
-- Pas encore vérifié sur un vrai mineur : la bascule elle-même et l'écriture de `fallbackStratumPassword`.
-- Un seul poste pour l'instant ; code d'accès réseau reporté (D-019).
-- Décisions à confirmer : D-006, D-007, D-009, D-011, D-012, D-013, D-015.
+- J0 à J2 fusionnés (PR #1 à #6, v0.3.0). J2 essayé par Arnaud sur son LV07 : tout fonctionne (bascule comprise).
+- Après l'essai, Arnaud demande les stats de pool comme son cockpit privé, des graphiques dans les onglets, le cumul par pool dans la Vue d'ensemble, un historique SQLite, la meilleure share, les blocs trouvés et la rentabilité. Spec v0.2 rédigée (§ 13 à § 18), décisions D-025 à D-031, nouveaux jalons J3 à J8.
+- Un seul poste pour l'instant (D-019).
 
 ## À faire par Arnaud
 
-1. Sur la branche de la PR : importer le pool actuel du LV07, créer un second pool, basculer, vérifier « Bascule confirmée » et la config dans l'interface AxeOS (pool de secours compris), puis revenir au pool d'origine.
-2. Fusionner la PR J2 si c'est bon.
+1. Relire la spec v0.2 (PR `spec-v02`) et dire « go » ; confirmer D-027, D-030, D-031.
 
 ## Ensuite (Claude)
 
-J3 : regroupement par asset dans la Vue d'ensemble, bascule groupée (plusieurs mineurs cochés), import/export JSON des pools, page « À propos et limites » avec auteur, soutien, adresses de don et QR codes (D-011).
+J3 : historique SQLite (D-026), graphiques SVG dans l'onglet de chaque mineur (D-027), Vue d'ensemble regroupée par pool avec cumul (D-028).
 
 ## Points d'attention
 
