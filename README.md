@@ -2,7 +2,7 @@
 
 Cockpit local pour gérer les pools de vos mineurs AxeOS (Bitaxe, NerdQaxe, LuckyMiner et autres firmwares dérivés d'ESP-Miner) depuis une seule page : plusieurs mineurs, pools solo ou partagés, pool de secours, bascule en un clic.
 
-> **État : en développement (J1).** Déclarer ses mineurs et voir leur pool fonctionne ; la bascule de pool arrive en J2. Feuille de route : [`docs/SPEC.md`](docs/SPEC.md), § 12.
+> **État : en développement (v0.2.0).** Déclarer ses mineurs et voir leur pool fonctionne, en direct ou sous Docker ; la bascule de pool arrive en J2. Feuille de route : [`docs/SPEC.md`](docs/SPEC.md), § 12.
 
 ## Ce que fera la v1
 
@@ -28,6 +28,30 @@ python3 axeos_cockpit.py
 ```
 
 Le navigateur s'ouvre sur `http://127.0.0.1:8090/`. Au premier lancement, l'onglet **Paramétrage** vous demande l'adresse IP de chaque mineur (affichée sur son écran ou dans l'interface de votre box).
+
+Pour arrêter : bouton **✕ Arrêter** en haut de la page (ou Ctrl+C dans le terminal). Vos mineurs continuent de miner.
+
+### Raccourci sur le bureau
+
+```sh
+python3 axeos_cockpit.py --raccourci
+```
+
+Crée un raccourci « axeos-cockpit » sur le bureau (et dans le menu des applications sous Linux). Sous Windows, il lance le cockpit sans fenêtre noire ; sous Linux GNOME, faites un clic droit sur l'icône puis « Autoriser le lancement » la première fois. Si vous avez téléchargé le dossier, vous pouvez aussi double-cliquer sur le fichier de votre système dans `lanceurs/`.
+
+Double-cliquer alors que le cockpit tourne déjà rouvre simplement la page.
+
+### Docker
+
+```sh
+docker compose up -d
+```
+
+Puis `http://127.0.0.1:8090/`. La configuration est gardée dans le volume `axeos-data` ; `docker compose down` arrête le cockpit (pas de bouton « Arrêter » dans ce mode). Déclarez vos mineurs **par leur IP** : les noms `.local` ne fonctionnent pas dans un conteneur.
+
+Par défaut, seule la machine qui fait tourner Docker peut ouvrir le cockpit. Pour l'ouvrir depuis un autre poste, remplacez `127.0.0.1:8090:8090` par `8090:8090` dans `docker-compose.yml` : **toute personne de votre réseau pourra alors reconfigurer vos mineurs**. Si vous changez le port côté machine (ex. `127.0.0.1:9000:8090`), ajoutez `command: ["--public-port", "9000"]`.
+
+### Options
 
 Options : `--port 8091`, `--config ~/mineurs.json`, `--no-browser`. `--host 0.0.0.0` rend le cockpit joignable depuis votre réseau : toute personne de ce réseau pourrait alors reconfigurer vos mineurs ; à éviter.
 

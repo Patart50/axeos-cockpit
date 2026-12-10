@@ -1,6 +1,6 @@
 # axeos-cockpit — Spécification v0.1
 
-État : v0.1 acceptée par Arnaud le 10 déc. 2026, J0 fusionné, J1 en relecture. Décisions proposées par Claude à confirmer : axeos D-006, D-007, D-009, D-011, D-012, D-013, D-015. Décisions : `DECISIONS.md` (« axeos D-xxx »).
+État : v0.1 acceptée par Arnaud le 10 déc. 2026 ; J0 et J1 fusionnés, J1 bis (Docker, raccourcis, bouton Arrêter) en relecture. Décisions proposées par Claude à confirmer : axeos D-006, D-007, D-009, D-011, D-012, D-013, D-015. Décisions : `DECISIONS.md` (« axeos D-xxx »).
 
 ## 1. Objet
 
@@ -19,7 +19,9 @@ Mineur particulier avec 1 à 20 machines AxeOS sur son réseau local. Sait trouv
 - Un seul fichier Python (`axeos_cockpit.py`), **bibliothèque standard uniquement**, Python 3.10+ (axeos D-002).
 - `python3 axeos_cockpit.py` → serveur sur `http://127.0.0.1:8090/`, la page s'ouvre dans le navigateur.
 - Le serveur sert la page (HTML, CSS, JS sans build) et relaie les appels vers les mineurs déclarés, **et seulement eux** (axeos D-006).
-- Configuration dans `config.json` à côté du script (ou `--config <chemin>`), jamais versionné.
+- Configuration dans `config.json` à côté du script (ou `--config <chemin>`), jamais versionné (axeos D-018).
+- Lancement par raccourci (`--raccourci`, ou fichiers de `lanceurs/`) et arrêt par le bouton « ✕ Arrêter » de la page (axeos D-017). Relancer un cockpit déjà ouvert rouvre la page.
+- Variante Docker : image non root en lecture seule, port publié sur 127.0.0.1, configuration dans le volume `/data`, pas de bouton « Arrêter » (axeos D-016).
 - Aucun appel hors du réseau local, aucune télémétrie, aucun CDN.
 
 ## 4. Écrans (onglets)
@@ -93,6 +95,7 @@ Testé en v1 au minimum sur un LuckyMiner LV07 Pro. Tableau « Testé sur » dan
 
 - **J0** — spec, décisions, squelette du dépôt, LICENSE AGPL-3.0, CI.
 - **J1** — serveur, sécurité (§ 8), Paramétrage, lecture d'état, Vue d'ensemble en lecture seule.
+- **J1 bis** — Docker, raccourcis de lancement, bouton « Arrêter » (demande d'Arnaud après l'essai de J1).
 - **J2** — Pools (solo / partagé), onglet par mineur, bascule avec suivi, pool de secours.
 - **J3** — regroupement par asset, bascule groupée, import/export JSON, À propos et soutien.
 - **J4** — relecture, README (installation, compatibilité, sécurité), v1.0.0.

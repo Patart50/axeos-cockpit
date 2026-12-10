@@ -335,6 +335,31 @@ form.addEventListener('submit', saveMiner);
 $('btn-test').addEventListener('click', testMiner);
 $('btn-cancel').addEventListener('click', resetForm);
 
+// ---------- arrêt du serveur ----------
+let refreshTimer = null;
+
+async function stopCockpit() {
+  if (!window.confirm('Arrêter le cockpit ?\nVos mineurs continuent de miner ; seul le cockpit s\'arrête.')) return;
+  try {
+    await api('/api/shutdown', { method: 'POST', body: {} });
+  } catch (err) {
+    $('global-error').textContent = `Arrêt impossible : ${err.message}`;
+    $('global-error').classList.remove('hidden');
+    return;
+  }
+  clearInterval(refreshTimer);
+  for (const id of ['panel-overview', 'panel-setup', 'global-error']) $(id).hidden = true;
+  document.querySelector('.tabs').hidden = true;
+  $('btn-stop').classList.add('hidden');
+  const c = $('conn');
+  c.className = 'pill pill-wait';
+  c.textContent = 'Cockpit arrêté';
+  $('stopped').classList.remove('hidden');
+  $('stopped-title').focus();
+}
+
+$('btn-stop').addEventListener('click', stopCockpit);
+
 // ---------- rafraîchissement ----------
 function setConn(ok, msg) {
   const c = $('conn');
@@ -353,6 +378,7 @@ async function refresh() {
     return;
   }
   $('app-version').textContent = `v${state.data.version}`;
+  $('btn-stop').classList.toggle('hidden', !state.data.can_shutdown);
   renderOverview();
   renderMinerList();
   if (state.firstLoad) {
@@ -363,4 +389,4 @@ async function refresh() {
 
 applyTheme(readTheme());
 refresh();
-setInterval(refresh, REFRESH_MS);
+refreshTimer = setInterval(refresh, REFRESH_MS);

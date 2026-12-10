@@ -10,11 +10,18 @@ permissions:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
+        os: [ubuntu-latest]
         python: ["3.10", "3.11", "3.12", "3.13"]
+        include:
+          - os: windows-latest
+            python: "3.13"
+          - os: macos-latest
+            python: "3.13"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -25,3 +32,32 @@ jobs:
       - run: pytest -q
       - name: Aucune dépendance hors bibliothèque standard
         run: python -I axeos_cockpit.py --version
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t axeos-cockpit:ci .
+      - name: Démarrage (lecture seule, volume pour la configuration)
+        run: docker run -d --name ac --read-only --cap-drop ALL -v axeos-ci:/data -p 127.0.0.1:8090:8090 axeos-cockpit:ci
+      - name: La page répond
+        run: |
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8090/ -o page.html && break; sleep 1; done
+          grep -q 'name="cockpit-token"' page.html
+      - name: Host étranger refusé
+        run: |
+          test "$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: evil.example:8090' http://127.0.0.1:8090/)" = 403
+      - name: Arrêt depuis la page désactivé, configuration écrite dans /data
+        run: |
+          TOKEN=$(sed -n 's/.*name="cockpit-token" content="\([^"]*\)".*/\1/p' page.html)
+          curl -fsS http://127.0.0.1:8090/api/state -H "X-Cockpit-Token: $TOKEN" | grep -q '"can_shutdown": false'
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "X-Cockpit-Token: $TOKEN" \
+            -H 'Content-Type: application/json' -d '{}' http://127.0.0.1:8090/api/shutdown)" = 403
+          curl -fsS -X POST -H "X-Cockpit-Token: $TOKEN" -H 'Content-Type: application/json' \
+            -d '{"name":"Essai","host":"192.0.2.1","worker":"essai"}' http://127.0.0.1:8090/api/miners
+          docker exec ac python -c "import json; print(json.load(open('/data/config.json'))['miners'][0]['name'])" | grep -q Essai
+      - name: Utilisateur non root
+        run: |
+          test "$(docker exec ac id -u)" = 10001
+      - if: always()
+        run: docker logs ac
