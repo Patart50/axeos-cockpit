@@ -14,6 +14,9 @@ Format : [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), versions [Sem
 - `config.json` est cherché à côté du script par défaut, plus dans le dossier courant.
 - Relancer le cockpit alors qu'il tourne déjà rouvre la page au lieu d'échouer.
 
+### Corrigé
+- Windows : le port est pris en usage exclusif ; sans cela, un second cockpit pouvait démarrer sur le même port (trouvé par la CI Windows).
+
 ## [0.1.0] — J1, serveur et paramétrage
 
 ### Ajouté
