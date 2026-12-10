@@ -1,6 +1,6 @@
 # axeos-cockpit — Spécification v0.1
 
-État : v0.1 acceptée par Arnaud le 10 déc. 2026 ; décisions proposées par Claude (axeos D-006, D-007, D-009, D-011, D-012) à confirmer à la relecture de la PR J0. Décisions : `DECISIONS.md` (« axeos D-xxx »).
+État : v0.1 acceptée par Arnaud le 10 déc. 2026, J0 fusionné, J1 en relecture. Décisions proposées par Claude à confirmer : axeos D-006, D-007, D-009, D-011, D-012, D-013, D-015. Décisions : `DECISIONS.md` (« axeos D-xxx »).
 
 ## 1. Objet
 
@@ -26,7 +26,7 @@ Mineur particulier avec 1 à 20 machines AxeOS sur son réseau local. Sait trouv
 
 1. **Paramétrage** — affiché d'office au premier lancement (aucun mineur déclaré).
    - Ajouter un mineur : nom, adresse IP (ou nom d'hôte local), nom de worker.
-   - Bouton « Tester » : lit `/api/system/info`, affiche modèle (`ASICModel`, `boardVersion`), version AxeOS, hashrate, pool actuel. Le mineur n'est enregistré qu'après un test réussi ou une confirmation explicite.
+   - Bouton « Tester » : lit `/api/system/info` (axeos D-013), affiche modèle (`minerModel` ou `deviceModel`, `ASICModel`, `boardVersion`), version du firmware, hashrate, pool actuel et pool de secours. Le mineur n'est enregistré qu'après un test réussi ou une confirmation explicite.
    - Proposer d'importer le pool actuel du mineur dans la liste des pools s'il n'y est pas.
    - Modifier, supprimer, réordonner les mineurs.
 2. **Vue d'ensemble** — une carte par mineur, **regroupées par asset** (coin du pool détecté ; « Pool inconnu » sinon). Par carte : nom, en ligne ou non, hashrate, shares OK / rejetées, pool principal (badge Solo / Partagé), pool de secours, pool réellement utilisé (principal ou secours).
@@ -55,7 +55,7 @@ Pas de préréglages de pools publics en v1 (axeos D-012) ; l'import du pool act
 
 ## 6. Pool de secours
 
-AxeOS expose `fallbackStratumURL`, `fallbackStratumPort`, `fallbackStratumUser`, `fallbackStratumPassword` (axeos D-010). Si un mineur ne renvoie pas ces champs, le choix du secours est grisé pour ce mineur avec la mention « firmware sans pool de secours ». L'indicateur « sur le secours » vient de `isUsingFallbackStratum` quand il existe.
+AxeOS expose `fallbackStratumURL`, `fallbackStratumPort`, `fallbackStratumUser` en lecture, et accepte `fallbackStratumPassword` en écriture (axeos D-010) ; les mots de passe ne sont jamais relus (axeos D-014). Si un mineur ne renvoie pas ces champs, le choix du secours est grisé pour ce mineur avec la mention « firmware sans pool de secours ». L'indicateur « sur le secours » vient de `isUsingFallbackStratum` quand il existe.
 
 ## 7. Détection et bascule
 

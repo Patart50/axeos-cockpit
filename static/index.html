@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="cockpit-token" content="__COCKPIT_TOKEN__" />
+    <meta name="color-scheme" content="light dark" />
+    <title>axeos-cockpit</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/static/app.css" />
+    <script type="module" src="/static/app.js"></script>
+  </head>
+  <body>
+    <a class="skip" href="#contenu" id="skip-link">Aller au contenu</a>
+    <header class="top">
+      <div class="brand">
+        <h1>axeos-cockpit</h1>
+        <p class="muted">Les pools de vos mineurs AxeOS, sur cette machine.</p>
+      </div>
+      <div class="top-actions">
+        <span id="conn" class="pill pill-wait" role="status">Connexion…</span>
+        <button id="theme-toggle" class="btn btn-quiet btn-small" type="button">Thème : auto</button>
+      </div>
+    </header>
+
+    <nav class="tabs" aria-label="Sections">
+      <div role="tablist" id="tablist" aria-label="Sections du cockpit">
+        <button role="tab" id="tab-overview" aria-controls="panel-overview" aria-selected="true" type="button">Vue d'ensemble</button>
+        <button role="tab" id="tab-setup" aria-controls="panel-setup" aria-selected="false" tabindex="-1" type="button">Paramétrage</button>
+      </div>
+    </nav>
+
+    <main id="contenu" tabindex="-1">
+      <div id="global-error" class="notice hidden" role="alert"></div>
+
+      <section role="tabpanel" id="panel-overview" aria-labelledby="tab-overview">
+        <h2 class="sr-only">Vue d'ensemble</h2>
+        <div id="overview-empty" class="panel empty hidden">
+          <p>Aucun mineur déclaré pour l'instant.</p>
+          <button class="btn btn-primary" type="button" id="goto-setup">Déclarer un mineur</button>
+        </div>
+        <div id="cards" class="cards"></div>
+      </section>
+
+      <section role="tabpanel" id="panel-setup" aria-labelledby="tab-setup" hidden>
+        <h2>Paramétrage</h2>
+        <p class="muted intro">Déclarez chaque mineur par son adresse IP sur votre réseau (affichée sur son écran ou dans votre box). Le cockpit ne parle qu'aux mineurs déclarés ici.</p>
+
+        <div class="setup-grid">
+          <form id="miner-form" class="panel form" novalidate autocomplete="off">
+            <h3 id="miner-form-title">Ajouter un mineur</h3>
+            <label class="field">
+              <span>Nom</span>
+              <input name="name" maxlength="40" required aria-describedby="hint-name" />
+              <small id="hint-name">Pour vous repérer, ex. « LV07 salon ».</small>
+            </label>
+            <label class="field">
+              <span>Adresse IP du mineur</span>
+              <input name="host" inputmode="url" required aria-describedby="hint-host" spellcheck="false" />
+              <small id="hint-host">Ex. 192.168.1.50 (un port après « : » si besoin).</small>
+            </label>
+            <label class="field">
+              <span>Worker</span>
+              <input name="worker" maxlength="32" required aria-describedby="hint-worker" spellcheck="false" />
+              <small id="hint-worker">Nom de la machine chez le pool, ajouté au compte : <code>compte.worker</code>. Lettres, chiffres, - ou _.</small>
+            </label>
+            <p id="miner-form-error" class="error hidden" role="alert"></p>
+            <div class="actions">
+              <button class="btn" type="button" id="btn-test">Tester</button>
+              <button class="btn btn-primary" type="submit" id="btn-save">Enregistrer</button>
+              <button class="btn btn-quiet" type="button" id="btn-cancel">Annuler</button>
+            </div>
+            <div id="test-result" class="test-result hidden" aria-live="polite"></div>
+          </form>
+
+          <div class="panel list-panel">
+            <h3>Mineurs déclarés</h3>
+            <ul id="miner-list" class="miner-list"></ul>
+          </div>
+        </div>
+      </section>
+
+      <div id="live" class="sr-only" aria-live="polite"></div>
+    </main>
+
+    <footer class="foot">
+      Créé par <a href="https://github.com/Patart50" rel="noopener noreferrer" target="_blank">Arnaud (Patart50)</a>
+      · <a href="https://github.com/sponsors/Patart50" rel="noopener noreferrer" target="_blank">Soutenir le projet</a>
+      · <span id="app-version" class="muted"></span>
+    </footer>
+  </body>
+</html>

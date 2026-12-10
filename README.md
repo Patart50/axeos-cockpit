@@ -2,7 +2,7 @@
 
 Cockpit local pour gérer les pools de vos mineurs AxeOS (Bitaxe, NerdQaxe, LuckyMiner et autres firmwares dérivés d'ESP-Miner) depuis une seule page : plusieurs mineurs, pools solo ou partagés, pool de secours, bascule en un clic.
 
-> **État : en développement (J0, squelette).** Rien d'utilisable pour l'instant. Feuille de route : [`docs/SPEC.md`](docs/SPEC.md), § 12.
+> **État : en développement (J1).** Déclarer ses mineurs et voir leur pool fonctionne ; la bascule de pool arrive en J2. Feuille de route : [`docs/SPEC.md`](docs/SPEC.md), § 12.
 
 ## Ce que fera la v1
 
@@ -19,13 +19,25 @@ Cockpit local pour gérer les pools de vos mineurs AxeOS (Bitaxe, NerdQaxe, Luck
 - Votre configuration (IP, adresses, comptes) reste dans `config.json`, sur votre disque.
 - Protégé contre les pages web malveillantes qui tenteraient de reconfigurer vos mineurs (voir `docs/SPEC.md`, § 8).
 
-## Lancement (à partir de J1)
+## Lancement
+
+Python 3.10 ou plus récent, rien à installer :
 
 ```sh
 python3 axeos_cockpit.py
 ```
 
-Puis ouvrez `http://127.0.0.1:8090/`.
+Le navigateur s'ouvre sur `http://127.0.0.1:8090/`. Au premier lancement, l'onglet **Paramétrage** vous demande l'adresse IP de chaque mineur (affichée sur son écran ou dans l'interface de votre box).
+
+Options : `--port 8091`, `--config ~/mineurs.json`, `--no-browser`. `--host 0.0.0.0` rend le cockpit joignable depuis votre réseau : toute personne de ce réseau pourrait alors reconfigurer vos mineurs ; à éviter.
+
+## Testé sur
+
+| Mineur | Firmware | Puce | Ce qui est vérifié |
+|---|---|---|---|
+| LuckyMiner LV07 Pro | LuckyMiner 1.0.0 | BM1370 | réponse `/api/system/info` réelle (tests) ; essai en direct à faire |
+
+Vos retours (modèle, firmware, ce qui marche) sont les bienvenus dans les issues.
 
 ## Développement
 
