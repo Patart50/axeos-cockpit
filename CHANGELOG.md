@@ -2,6 +2,21 @@
 
 Format : [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), versions [SemVer](https://semver.org/lang/fr/).
 
+## [0.6.0] — Page du cockpit d'origine : direct, visualiseur, pool, rentabilité, blocs
+
+### Ajouté
+- **Flux en direct de chaque mineur** : le cockpit lit le flux de logs AxeOS (`ws://mineur/api/ws`, comme l'interface AxeOS ; client WebSocket de la bibliothèque standard) et en tire les résolutions ASIC, les shares envoyées, les réponses de la pool (latence, motif de rejet), le job `mining.notify`, la difficulté réseau et le vardiff. Reconnexion automatique (5 s → 60 s).
+- Onglet d'un mineur, mise en page du cockpit d'origine, dans l'ordre : bandeau (nom, 🏆 **best ever**, best session, pool, worker, secours, état du flux, **⚙ Configurer**, Pause) ; les quatre cartes (compteurs clés : shares et taux, best diff session, **latence stratum**, **cible vardiff**) ; bandeau `mining.notify` ; **visualiseur des résolutions ASIC** (barres qui montent à chaque résolution, 90 s, échelle log, seuil vardiff, survol détaillé, toast « share envoyée ») avec ses compteurs et les tableaux « Dernières diffs faites » / « Shares envoyées à la pool » ; bloc du pool (meilleure share 24 h, difficulté réseau, best ever, hashrate 1 h / 24 h, dernière share, meilleure share par heure, rejets par motif) ; **Rentabilité & espérance** (gains, coût électrique, résultat, espérance de bloc, projection par jour ; détail en accordéon) ; **Blocs trouvés** ; **console des logs** (filtres Tous / Shares / Stratum / Power) ; historique en bas.
+- **Configuration en fenêtre** (bouton ⚙ du bandeau) : pools actuels, changement de pool, accès à la fiche du mineur.
+- **Menu du clic droit** : basculer sur un pool, configurer, copier la config stratum, rafraîchir, remettre les résolutions à zéro, vider la console, pause. Maj + clic droit : menu du navigateur.
+- **Cumul** : sous-onglets Σ Parc / par asset / par pool, chacun avec la même page additionnée (une couleur par mineur dans le visualiseur, un anneau de température par mineur, latence moyenne, vardiff).
+- Vue d'ensemble : **historique global du parc** (hashrate et puissance cumulés, 1 h à 1 an).
+- Fiche de pool : récompense d'un bloc et identifiant de cours CoinPaprika (facultatifs). Réglage « Cours en ligne », **désactivé par défaut** : aucun appel internet sans accord.
+- API : `/api/live`, `/api/poolstats`, `/api/economics`, `/api/blocks` (portée `miner=`, `pool=`, `coin=` ou `all=1`). Shares, records et blocs enregistrés dans la base SQLite.
+
+### Modifié
+- Montants en `Decimal` arrondis lisiblement (0,01 € au-delà de 1 €, 0,0001 € au-delà de 1 centime).
+
 ## [0.5.0] — Cockpit d'origine, cumul et consommation électrique
 
 ### Ajouté

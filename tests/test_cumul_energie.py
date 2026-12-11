@@ -23,10 +23,13 @@ def hist(tmp_path):
 
 
 def test_validate_settings():
-    assert ac.validate_settings({"kwh_price": "0,2016"}) == ({"kwh_price": "0.2016"}, None)
-    assert ac.validate_settings({"kwh_price": ""}) == ({"kwh_price": None}, None)
-    assert ac.validate_settings({"kwh_price": 0}) == ({"kwh_price": "0"}, None)
-    assert ac.validate_settings({"kwh_price": "0.20"})[0] == {"kwh_price": "0.2"}
+    off = {"prices_enabled": False}
+    assert ac.validate_settings({"kwh_price": "0,2016"}) == ({"kwh_price": "0.2016", **off}, None)
+    assert ac.validate_settings({"kwh_price": ""}) == ({"kwh_price": None, **off}, None)
+    assert ac.validate_settings({"kwh_price": 0}) == ({"kwh_price": "0", **off}, None)
+    assert ac.validate_settings({"kwh_price": "0.20"})[0] == {"kwh_price": "0.2", **off}
+    assert ac.validate_settings({"prices_enabled": True}) == ({"kwh_price": None, "prices_enabled": True}, None)
+    assert ac.validate_settings({"prices_enabled": "oui"})[0]["prices_enabled"] is False
     for bad in ("abc", "-1", "11", "NaN", "Infinity", "0.1234567"):
         assert ac.validate_settings({"kwh_price": bad})[1], bad
     assert ac.validate_settings([])[1]
@@ -35,11 +38,11 @@ def test_validate_settings():
 def test_settings_roundtrip(tmp_path):
     p = tmp_path / "config.json"
     cfg = ac.empty_config()
-    cfg["settings"] = {"kwh_price": "0.25"}
+    cfg["settings"] = {"kwh_price": "0.25", "prices_enabled": True}
     ac.save_config(p, cfg)
-    assert ac.load_config(p)["settings"] == {"kwh_price": "0.25"}
+    assert ac.load_config(p)["settings"] == {"kwh_price": "0.25", "prices_enabled": True}
     p.write_text('{"miners": [], "pools": [], "settings": {"kwh_price": "oups"}}', encoding="utf-8")
-    assert ac.load_config(p)["settings"] == {"kwh_price": None}
+    assert ac.load_config(p)["settings"] == {"kwh_price": None, "prices_enabled": False}
 
 
 def test_series_by_asset_and_fleet(hist):
@@ -100,14 +103,16 @@ def test_energy_api_and_settings(client):
     assert out["miners"]["bbbbbbbb"]["watts"] is None
 
     st, out, _ = client.request("PUT", "/api/settings", {"kwh_price": "0,25"})
-    assert st == 200 and out["settings"] == {"kwh_price": "0.25"}
-    assert ac.load_config(client.cockpit.config_path)["settings"] == {"kwh_price": "0.25"}
+    assert st == 200 and out["settings"] == {"kwh_price": "0.25", "prices_enabled": False}
+    assert ac.load_config(client.cockpit.config_path)["settings"]["kwh_price"] == "0.25"
+    st, out, _ = client.request("PUT", "/api/settings", {"prices_enabled": True})
+    assert out["settings"] == {"kwh_price": "0.25", "prices_enabled": True}     # le prix est gardé
     st, out, _ = client.request("GET", "/api/energy?period=24h")
     assert out["total"]["cost"] == "0.02" and out["total"]["day_cost"] == "0.30"
     assert out["total"]["month_kwh"] == "36.000" and out["total"]["month_cost"] == "9.00"
     assert Decimal(out["miners"]["aaaaaaaa"]["day_cost"]) == Decimal("0.30")
     st, state, _ = client.request("GET", "/api/state")
-    assert state["settings"] == {"kwh_price": "0.25"}
+    assert state["settings"] == {"kwh_price": "0.25", "prices_enabled": True}
 
     assert client.request("PUT", "/api/settings", {"kwh_price": "-2"})[0] == 400
     assert client.request("GET", "/api/energy?period=2h")[0] == 400

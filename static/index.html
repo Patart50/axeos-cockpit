@@ -53,7 +53,7 @@
             <p id="energy-price" class="head-note"></p>
           </div>
           <div id="energy-kpis" class="kpi-row"></div>
-          <div class="table-wrap">
+          <div class="table-wrap" tabindex="0" role="region" aria-label="Consommation par mineur">
             <table class="data-table" id="energy-table">
               <caption class="sr-only">Consommation par mineur</caption>
               <thead>
@@ -72,59 +72,52 @@
           </div>
           <p class="muted foot-note">Puissance lue sur chaque mineur (AxeOS) ; énergie mesurée par l'historique du cockpit (une mesure par minute, uniquement quand le cockpit tourne). Les cumuls par pool et par asset sont dans l'onglet « Cumul ».</p>
         </section>
+        <section id="global-hist" class="panel block charts hidden" aria-labelledby="global-hist-title">
+          <div class="charts-head">
+            <h2 id="global-hist-title" class="card-label">📈 Historique global du parc</h2>
+            <div class="period" role="group" aria-label="Période de l'historique global" id="global-period">
+              <button type="button" class="btn btn-small" data-period="1h">1 h</button>
+              <button type="button" class="btn btn-small" data-period="24h">24 h</button>
+              <button type="button" class="btn btn-small" data-period="7d">7 j</button>
+              <button type="button" class="btn btn-small" data-period="30d">30 j</button>
+              <button type="button" class="btn btn-small" data-period="1y">1 an</button>
+            </div>
+          </div>
+          <p id="global-note" class="muted charts-note"></p>
+          <div id="global-charts" class="charts-grid"></div>
+        </section>
         <div id="cards" class="groups"></div>
       </section>
 
-      <!-- Cumul : tout le parc, par asset, par pool -->
+      <!-- Cumul : tout le parc, par asset, par pool (D-035, D-036) -->
       <section role="tabpanel" id="panel-cumul" aria-labelledby="tab-cumul" hidden>
-        <div class="section-head">
-          <h2>Cumul</h2>
-          <div class="period" role="group" aria-label="Période du cumul" id="cumul-period">
-            <button type="button" class="btn btn-small" data-period="24h">24 h</button>
-            <button type="button" class="btn btn-small" data-period="7d">7 j</button>
-            <button type="button" class="btn btn-small" data-period="30d">30 j</button>
+        <div id="cumul-banner"></div>
+        <div id="cumul-hero" class="miner-head"></div>
+        <div id="cumul-detail"></div>
+        <section class="panel block charts" aria-labelledby="cumul-charts-title">
+          <div class="charts-head">
+            <h2 id="cumul-charts-title">📈 Historique cumulé</h2>
+            <div class="period" role="group" aria-label="Période de l'historique cumulé" id="cumul-period">
+              <button type="button" class="btn btn-small" data-period="1h">1 h</button>
+              <button type="button" class="btn btn-small" data-period="24h">24 h</button>
+              <button type="button" class="btn btn-small" data-period="7d">7 j</button>
+              <button type="button" class="btn btn-small" data-period="30d">30 j</button>
+              <button type="button" class="btn btn-small" data-period="1y">1 an</button>
+            </div>
           </div>
-        </div>
-        <p class="muted intro">Puissance et données additionnées : pour tout le parc, par asset (plusieurs pools d'un même coin) et par pool réellement utilisé. Un mineur hors ligne compte pour 0.</p>
-        <div id="cumul-fleet"></div>
-        <h3 class="section-title">Par asset</h3>
-        <div id="cumul-coins" class="cumul-list"></div>
-        <h3 class="section-title">Par pool</h3>
-        <div id="cumul-pools" class="cumul-list"></div>
+          <p id="cumul-charts-note" class="muted charts-note"></p>
+          <div id="cumul-charts" class="charts-grid"></div>
+        </section>
       </section>
 
       <!-- Un mineur (contenu selon l'onglet choisi) -->
       <section role="tabpanel" id="panel-miner" hidden>
+        <div id="miner-banner"></div>
         <div id="miner-head" class="miner-head"></div>
-        <div class="miner-grid">
-          <div class="panel block">
-            <h3>Pools actuels</h3>
-            <dl id="miner-current" class="pool-lines"></dl>
-            <div id="miner-import" class="import hidden"></div>
-          </div>
-          <form id="apply-form" class="panel block form" novalidate>
-            <h3>Changer de pool</h3>
-            <p id="apply-nopool" class="notice hidden"></p>
-            <label class="field">
-              <span>Pool principal</span>
-              <select name="primary" id="apply-primary" aria-describedby="apply-preview"></select>
-            </label>
-            <label class="field">
-              <span>Pool de secours</span>
-              <select name="fallback" id="apply-fallback" aria-describedby="fallback-hint"></select>
-              <small id="fallback-hint">Utilisé automatiquement par le mineur si le principal ne répond plus.</small>
-            </label>
-            <div id="apply-preview" class="preview" aria-live="polite"></div>
-            <p id="apply-error" class="error hidden" role="alert"></p>
-            <div class="actions">
-              <button class="btn btn-primary" type="submit" id="btn-apply">Appliquer au mineur</button>
-            </div>
-            <div id="switch-status" class="switch-status hidden" role="status"></div>
-          </form>
-        </div>
+        <div id="miner-detail"></div>
         <section class="panel block charts" aria-labelledby="charts-title">
           <div class="charts-head">
-            <h3 id="charts-title">Historique</h3>
+            <h2 id="charts-title">📈 Historique</h2>
             <div class="period" role="group" aria-label="Période affichée" id="period-buttons">
               <button type="button" class="btn btn-small" data-period="1h">1 h</button>
               <button type="button" class="btn btn-small" data-period="24h">24 h</button>
@@ -136,6 +129,50 @@
           <p id="charts-note" class="muted charts-note"></p>
           <div id="charts" class="charts-grid"></div>
         </section>
+
+        <dialog id="cfg-dialog" class="cfg-dialog panel" aria-labelledby="cfg-title">
+          <div class="card-head">
+            <h2 id="cfg-title">⚙ Configuration</h2>
+            <button type="button" class="btn btn-small" id="cfg-close" aria-label="Fermer la configuration">✕</button>
+          </div>
+          <div class="cfg-tabs" role="tablist" aria-label="Configuration du mineur">
+            <button type="button" role="tab" id="cfg-tab-pool" aria-controls="cfg-pool" aria-selected="true">Pool</button>
+            <button type="button" role="tab" id="cfg-tab-miner" aria-controls="cfg-miner" aria-selected="false" tabindex="-1">Mineur (nom, IP, worker)</button>
+          </div>
+          <div id="cfg-pool" role="tabpanel" aria-labelledby="cfg-tab-pool">
+            <div class="block">
+              <h3>Pools actuels</h3>
+              <dl id="miner-current" class="pool-lines"></dl>
+              <div id="miner-import" class="import hidden"></div>
+            </div>
+            <form id="apply-form" class="block form" novalidate>
+              <h3>Changer de pool</h3>
+              <p id="apply-nopool" class="notice hidden"></p>
+              <label class="field">
+                <span>Pool principal</span>
+                <select name="primary" id="apply-primary" aria-describedby="apply-preview"></select>
+              </label>
+              <label class="field">
+                <span>Pool de secours</span>
+                <select name="fallback" id="apply-fallback" aria-describedby="fallback-hint"></select>
+                <small id="fallback-hint">Utilisé automatiquement par le mineur si le principal ne répond plus.</small>
+              </label>
+              <div id="apply-preview" class="preview" aria-live="polite"></div>
+              <p id="apply-error" class="error hidden" role="alert"></p>
+              <div class="actions">
+                <button class="btn btn-primary" type="submit" id="btn-apply">Appliquer au mineur</button>
+              </div>
+              <div id="switch-status" class="switch-status hidden" role="status"></div>
+            </form>
+          </div>
+          <div id="cfg-miner" role="tabpanel" aria-labelledby="cfg-tab-miner" hidden>
+            <p class="muted">Nom affiché, adresse IP et worker du mineur : ils se modifient dans l'onglet Paramétrage.</p>
+            <dl id="cfg-miner-info" class="pool-lines"></dl>
+            <div class="actions">
+              <button type="button" class="btn btn-primary" id="cfg-edit-miner">Modifier dans Paramétrage</button>
+            </div>
+          </div>
+        </dialog>
       </section>
 
       <!-- Pools -->
@@ -183,6 +220,19 @@
               <input type="checkbox" name="add_worker" checked />
               <span>Ajouter le worker du mineur (<code>compte.worker</code>)</span>
             </label>
+            <details class="pool-extra">
+              <summary>Rentabilité (facultatif)</summary>
+              <label class="field">
+                <span>Récompense d'un bloc (en coins)</span>
+                <input name="block_reward" inputmode="decimal" maxlength="20" aria-describedby="hint-reward" spellcheck="false" />
+                <small id="hint-reward">Ex. 3,125 pour BTC. Sert au calcul des gains et de l'espérance ; vide : non compté.</small>
+              </label>
+              <label class="field">
+                <span>Identifiant du cours (CoinPaprika)</span>
+                <input name="price_id" maxlength="60" aria-describedby="hint-price-id" spellcheck="false" />
+                <small id="hint-price-id">Ex. btc-bitcoin. Le cours n'est lu que si vous activez « Cours en ligne » dans la rentabilité.</small>
+              </label>
+            </details>
             <label class="field">
               <span>Mot de passe stratum</span>
               <input name="password" maxlength="64" aria-describedby="hint-password" spellcheck="false" />

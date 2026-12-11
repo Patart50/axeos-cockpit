@@ -142,3 +142,14 @@ Testé en v1 au minimum sur un LuckyMiner LV07 Pro. Tableau « Testé sur » dan
 - Cours de l'asset en euros : service public de cours (CoinPaprika, comme le cockpit d'origine), **désactivé par défaut**, à activer dans les réglages, signalé, cache 5 min ; seul l'identifiant de l'asset est envoyé.
 - Montants en `Decimal`, jamais en `float` (principe du programme).
 - Espérance de bloc pour un pool solo : temps moyen = difficulté réseau × 2³² ÷ hashrate, probabilité sur 24 h et 30 j, avec un rappel que l'écart réel peut être très grand.
+
+## 19. Direct, visualiseur, pool, rentabilité, blocs (v0.6, D-036)
+
+- **Flux** : un fil par mineur lit `ws://<mineur>/api/ws` (client WebSocket RFC 6455, bibliothèque standard), reconnexion 5 s → 60 s. Lignes reconnues : `asic_result` (ASIC, nonce, diff, « of » vardiff), `stratum_api tx mining.submit`, `rx` résultat (acceptée / refusée + motif), `mining.notify` (job, nbits → difficulté réseau, merkle), `mining.set_difficulty`, `power` (vout, iout). Codes couleur ANSI retirés.
+- **Événements** numérotés en mémoire (20 000 au plus) ; `GET /api/live?<portée>&since=<seq>[&logs=1]` renvoie la suite (une page qui s'ouvre reçoit les 5 dernières minutes). Portée : `miner=<id>`, `pool=<id|inconnu>`, `coin=<symbole|?>` ou `all=1`.
+- **Shares** jugées par la pool enregistrées (table `shares`, 30 jours), record par mineur et par pool (`records`), **blocs** = share ≥ difficulté réseau (`blocks`, gardés). Latence = réponse de la pool − envoi.
+- `GET /api/poolstats` : meilleure share, acceptées et rejetées sur 24 h, meilleure share par heure, rejets par motif, best ever local, hashrate moyen 1 h / 24 h, dernière share, difficulté réseau.
+- `GET /api/economics?period=24h|7d|30d|all` : énergie (historique) × prix du kWh, blocs acceptés × récompense saisie × cours (si activés), résultat ; espérance par pool utilisé : temps moyen = difficulté × 2³² ÷ hashrate, P(24 h), P(30 j), coins par jour ; projection par jour. Montants en `Decimal`, rendus en texte.
+- Cours CoinPaprika : lus toutes les 10 minutes au plus, **uniquement** si « Cours en ligne » est coché et pour les pools qui ont un identifiant de cours.
+- Page : voir D-036 (ordre des blocs, fenêtre de configuration, menu du clic droit, sous-onglets du Cumul).
+

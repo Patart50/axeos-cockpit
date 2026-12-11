@@ -8,14 +8,14 @@ Cockpit local pour gérer les pools de vos mineurs AxeOS (Bitaxe, NerdQaxe, Luck
 
 - **Paramétrage** : vous déclarez vos mineurs par leur adresse IP, l'outil les teste.
 - **Vue d'ensemble** : consommation électrique du parc et de chaque mineur (puissance, énergie, coût au prix du kWh saisi), puis tous vos mineurs regroupés par pool, avec leurs instruments en direct.
-- **Cumul** : hashrate, puissance, shares, énergie et coût additionnés pour tout le parc, par asset et par pool.
-- **Un onglet par mineur** : choix du pool principal et du pool de secours, puis application (le mineur redémarre).
+- **Cumul** : la même page additionnée, pour tout le parc, par asset ou par pool (sous-onglets).
+- **Un onglet par mineur**, comme le cockpit d'origine : jauge, températures, énergie, compteurs (latence stratum, vardiff), **visualiseur des résolutions ASIC en temps réel**, shares envoyées à la pool, stats du pool, rentabilité et espérance de bloc, blocs trouvés, console des logs AxeOS, historique. Configuration dans une fenêtre (⚙), actions au clic droit.
 - **Pools solo ou partagés** : en solo, le compte doit être une adresse de paiement (vérifiée pour BTC) ; en partagé, c'est le compte du pool.
 - **Bascule groupée** : un même pool sur plusieurs mineurs à la fois.
 
 ## Principes
 
-- Tourne **sur votre machine**, ne parle qu'aux mineurs que vous déclarez. Aucune télémétrie, aucun appel vers Internet.
+- Tourne **sur votre machine**, ne parle qu'aux mineurs que vous déclarez (état et flux de logs). Aucune télémétrie. Seule exception, si vous la cochez : la lecture des cours sur CoinPaprika pour la rentabilité.
 - Un seul fichier Python, **aucune dépendance** à installer (Python 3.10 ou plus récent).
 - Votre configuration (IP, adresses, comptes) reste dans `config.json`, sur votre disque.
 - Protégé contre les pages web malveillantes qui tenteraient de reconfigurer vos mineurs (voir `docs/SPEC.md`, § 8).
