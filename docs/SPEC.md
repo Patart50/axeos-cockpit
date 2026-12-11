@@ -152,4 +152,3 @@ Testé en v1 au minimum sur un LuckyMiner LV07 Pro. Tableau « Testé sur » dan
 - `GET /api/economics?period=24h|7d|30d|all` : énergie (historique) × prix du kWh, blocs acceptés × récompense saisie × cours (si activés), résultat ; espérance par pool utilisé : temps moyen = difficulté × 2³² ÷ hashrate, P(24 h), P(30 j), coins par jour ; projection par jour. Montants en `Decimal`, rendus en texte.
 - Cours CoinPaprika : lus toutes les 10 minutes au plus, **uniquement** si « Cours en ligne » est coché et pour les pools qui ont un identifiant de cours.
 - Page : voir D-036 (ordre des blocs, fenêtre de configuration, menu du clic droit, sous-onglets du Cumul).
-
