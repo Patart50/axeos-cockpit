@@ -72,6 +72,7 @@
           </div>
           <p class="muted foot-note">Puissance lue sur chaque mineur (AxeOS) ; énergie mesurée par l'historique du cockpit (une mesure par minute, uniquement quand le cockpit tourne). Les cumuls par pool et par asset sont dans l'onglet « Cumul ».</p>
         </section>
+        <div id="cards" class="groups"></div>
         <section id="global-hist" class="panel block charts hidden" aria-labelledby="global-hist-title">
           <div class="charts-head">
             <h2 id="global-hist-title" class="card-label">📈 Historique global du parc</h2>
@@ -86,7 +87,6 @@
           <p id="global-note" class="muted charts-note"></p>
           <div id="global-charts" class="charts-grid"></div>
         </section>
-        <div id="cards" class="groups"></div>
       </section>
 
       <!-- Cumul : tout le parc, par asset, par pool (D-035, D-036) -->
@@ -220,6 +220,36 @@
               <input type="checkbox" name="add_worker" checked />
               <span>Ajouter le worker du mineur (<code>compte.worker</code>)</span>
             </label>
+            <details class="pool-extra" id="pool-stats-box">
+              <summary>Stats du site du pool (facultatif)</summary>
+              <label class="field">
+                <span>Format des stats</span>
+                <select name="stats" aria-describedby="hint-stats">
+                  <option value="none">Aucune (télémétrie locale seulement)</option>
+                  <option value="ckpool">CKPool (solo.ckpool.org, eusolo…)</option>
+                  <option value="public-pool">Public-Pool</option>
+                  <option value="miningcore">Miningcore</option>
+                  <option value="offchain">Offchain (pool partagé au prorata)</option>
+                  <option value="raw">Autre (affichage brut)</option>
+                </select>
+                <small id="hint-stats">Le cockpit lira cette adresse sur Internet, toutes les 60 s au plus, uniquement pour ce pool.</small>
+              </label>
+              <label class="field" id="stats-url-field">
+                <span>URL des stats</span>
+                <input name="stats_url" maxlength="300" inputmode="url" spellcheck="false" aria-describedby="hint-stats-url" />
+                <small id="hint-stats-url">Ex. https://eusolo.ckpool.org/users/{address} — {address} est remplacé par le compte du pool.</small>
+              </label>
+              <details class="guide">
+                <summary>Trouver l'URL avec F12</summary>
+                <ol>
+                  <li>Ouvrez la page de stats de votre adresse sur le site du pool.</li>
+                  <li>F12 → onglet <strong>Réseau</strong> (Network) → filtre <strong>Fetch/XHR</strong>, puis rechargez la page.</li>
+                  <li>Cliquez les requêtes : gardez celle qui renvoie un JSON avec votre hashrate ; copiez son URL (clic droit → Copier l'URL).</li>
+                  <li>Collez-la ici ; remplacez votre adresse par <code>{address}</code> si vous voulez la réutiliser.</li>
+                </ol>
+                <p>Format absent de la liste ? Choisissez « Autre » et ouvrez une issue GitHub avec un exemple de JSON (adresse masquée).</p>
+              </details>
+            </details>
             <details class="pool-extra">
               <summary>Rentabilité (facultatif)</summary>
               <label class="field">

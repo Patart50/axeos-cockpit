@@ -284,7 +284,9 @@ function liveCard(m, big = false) {
   // En grand, le bandeau du mineur porte le nom : la carte ne garde que ses instruments.
   const root = h('article', { class: `panel card live${big ? ' big' : ''}`, 'aria-labelledby': big ? null : title.id,
     'aria-label': big ? 'Instruments du mineur' : null },
-    big ? null : h('div', { class: 'card-head' }, h('div', {}, title, meta), h('div', { class: 'head-right' }, age, pill)),
+    big ? null : h('div', { class: 'card-head' }, h('div', {}, title, meta), h('div', { class: 'head-right' }, age, pill,
+      h('button', { class: 'btn btn-small btn-open', type: 'button', 'aria-label': `Ouvrir l'onglet de ${m.name}`,
+        onclick: () => selectTab(`tab-m-${m.id}`, true) }, 'Ouvrir ↗'))),
     h('div', { class: big ? 'grid-4' : 'grid-3' }, kHash, kTemp, kEnergy, kCount),
     stats, pools, extra);
   let checkedAt = null;
@@ -1076,9 +1078,16 @@ function updateModeFields() {
     : 'Identifiant de votre compte chez le pool, ou votre adresse selon le pool.';
 }
 
+function updateStatsField() {
+  const on = pf('stats').value !== 'none';
+  $('stats-url-field').hidden = !on;
+  pf('stats_url').required = on;
+}
+
 function resetPoolForm() {
   state.editingPoolId = null;
   poolForm.reset();
+  updateStatsField();
   pf('password').value = 'x';
   $('pool-form-title').textContent = 'Ajouter un pool';
   showError('pool-form-error', '');
@@ -1097,6 +1106,10 @@ function editPool(p) {
   pf('account').value = p.account;
   pf('add_worker').checked = p.add_worker;
   pf('password').value = p.password;
+  pf('stats').value = p.stats || 'none';
+  pf('stats_url').value = p.stats_url || '';
+  $('pool-stats-box').open = Boolean(p.stats && p.stats !== 'none');
+  updateStatsField();
   pf('block_reward').value = p.block_reward ? p.block_reward.replace('.', ',') : '';
   pf('price_id').value = p.price_id || '';
   poolForm.querySelector('.pool-extra').open = Boolean(p.block_reward || p.price_id);
@@ -1118,6 +1131,7 @@ async function deletePool(p) {
 }
 
 poolForm.addEventListener('change', (e) => {
+  if (e.target.name === 'stats') updateStatsField();
   if (e.target.name === 'mode') updateModeFields();
 });
 poolForm.querySelector('input[name="host"]').addEventListener('blur', () => {
@@ -1144,6 +1158,8 @@ poolForm.addEventListener('submit', async (e) => {
     add_worker: pf('add_worker').checked,
     password: pf('password').value.trim() || 'x',
     block_reward: pf('block_reward').value.trim(),
+    stats: pf('stats').value,
+    stats_url: pf('stats_url').value.trim(),
     price_id: pf('price_id').value.trim(),
   };
   try {

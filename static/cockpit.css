@@ -1737,3 +1737,67 @@ label.inline {
 .viz-tip {
   background: #0b1222;
 }
+.offchain-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.6rem;
+}
+.offchain-row.hidden,
+.pool-extra-row.hidden {
+  display: none;
+}
+.subcard.oc {
+  border-color: color-mix(in srgb, var(--purple) 45%, var(--rule));
+}
+.oc-count {
+  font-size: 1.05rem;
+}
+.badge-oc {
+  color: #e9d5ff;
+  border-color: color-mix(in srgb, var(--purple) 55%, transparent);
+  background: linear-gradient(90deg, rgb(168 85 247 / 0.22), rgb(16 185 129 / 0.18));
+}
+:root[data-theme='light'] .badge-oc {
+  color: #6b21a8;
+}
+.pool-extra-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+.src-note {
+  font-size: 0.74rem;
+}
+.guide {
+  margin-top: 0.5rem;
+  font-size: 0.82rem;
+}
+.guide summary {
+  cursor: pointer;
+  color: var(--cyan);
+}
+:root[data-theme='light'] .guide summary {
+  color: #0e7490;
+}
+.guide ol {
+  padding-left: 1.2rem;
+  margin: 0.4rem 0;
+}
+.btn-open {
+  white-space: nowrap;
+}
+#global-hist {
+  margin-top: 1.2rem;
+}
+@media (max-width: 760px) {
+  .offchain-row {
+    grid-template-columns: 1fr;
+  }
+}
+.metric-title {
+  flex-wrap: wrap;
+}
+.metric-title .badge,
+.pool-extra-row .chip {
+  white-space: normal;
+}

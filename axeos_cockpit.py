@@ -34,11 +34,12 @@ import urllib.request
 import webbrowser
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
-__version__ = "0.6.0"
+__version__ = "0.6.1"
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8090
@@ -373,12 +374,24 @@ def validate_pool(data: Any, existing: dict | None = None) -> tuple[dict | None,
         if not r.is_finite() or r <= 0 or r > MAX_BLOCK_REWARD or r.as_tuple().exponent < -8:
             return None, "Récompense de bloc invalide : nombre positif, 8 décimales au plus.", warnings
         reward = format(r.normalize(), "f")
+    stats = str(data.get("stats") or "none")
+    if stats not in STATS_FORMATS:
+        return None, "Format de stats inconnu.", warnings
+    stats_url = str(data.get("stats_url") or "").strip()
+    if stats == "none":
+        stats_url = ""
+    elif not re.match(r"^https?://[^\s/]+\S*$", stats_url) or len(stats_url) > 300:
+        return None, "URL de stats requise : une adresse http(s)://… (300 caractères max).", warnings
+    elif stats == "ckpool" and "{address}" not in stats_url and account.split(".")[0] not in stats_url:
+        warnings.append("CKPool : l'URL contient normalement votre adresse, ou {address} à sa place "
+                        "(ex. https://eusolo.ckpool.org/users/{address}).")
     pid = existing["id"] if existing else str(data.get("id") or "")
     if not RE_ID.match(pid):
         pid = secrets.token_hex(4)
     return {"id": pid, "name": name, "coin": coin, "mode": mode, "host": host, "port": port,
             "account": account, "password": password, "add_worker": add_worker,
-            "price_id": price_id or None, "block_reward": reward}, None, warnings
+            "price_id": price_id or None, "block_reward": reward, "stats": stats, "stats_url": stats_url or None}, \
+        None, warnings
 
 
 def stratum_user(pool: dict, worker: str) -> str:
@@ -568,6 +581,129 @@ def normalize_info(info: dict) -> dict:
         } if has_fallback else None,
         "using_fallback": bool(_int(using)) if using is not None else None,
     }
+
+
+# ======================== STATS DE POOL (sites des pools, SPEC § 16) ========================
+# Appelées par le serveur, seulement pour un pool dont la fiche a une URL de stats (axeos D-029, D-030),
+# 60 s de cache. Chaque format est ramené à un même résumé ; « raw » affiche les nombres du JSON.
+STATS_FORMATS = ("none", "ckpool", "public-pool", "miningcore", "offchain", "raw")
+STATS_LABELS = {"ckpool": "CKPool", "public-pool": "Public-Pool", "miningcore": "Miningcore", "offchain": "Offchain",
+                "raw": "Autre (brut)"}
+STATS_TTL = 60.0
+STATS_TIMEOUT = 10.0
+RE_HR_TEXT = re.compile(r"^\s*([0-9]+(?:\.[0-9]+)?)\s*([kKMGTPE]?)")
+HR_UNITS = {"": 1, "k": 1e3, "K": 1e3, "M": 1e6, "G": 1e9, "T": 1e12, "P": 1e15, "E": 1e18}
+
+
+def fetch_json_url(url: str, timeout: float = STATS_TIMEOUT) -> Any:
+    req = urllib.request.Request(url, headers={"Accept": "application/json",  # noqa: S310 — http(s) vérifié
+                                                "User-Agent": f"axeos-cockpit/{__version__}"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:  # noqa: S310 — http(s) vérifié à la saisie
+        return json.loads(r.read(MAX_MINER_RESPONSE).decode("utf-8", "replace"))
+
+
+def hr_to_ghs(v: Any) -> float | None:
+    """« 3.05T », « 812G », 3.05e12 (H/s) → GH/s."""
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        return float(v) / 1e9
+    m = RE_HR_TEXT.match(str(v or ""))
+    if not m:
+        return None
+    return float(m.group(1)) * HR_UNITS[m.group(2)] / 1e9
+
+
+def _ts(v: Any) -> float | None:
+    """Horodatage en secondes (epoch, ms ou ISO 8601)."""
+    if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0:
+        return float(v) / 1000 if v > 1e11 else float(v)
+    if isinstance(v, str) and v:
+        try:
+            return datetime.fromisoformat(v.replace("Z", "+00:00")).timestamp()
+        except ValueError:
+            return None
+    return None
+
+
+def _flatten(obj: Any, prefix: str = "", out: list | None = None, depth: int = 0) -> list:
+    out = [] if out is None else out
+    if depth > 3 or len(out) >= 24:
+        return out
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            _flatten(v, f"{prefix}.{k}" if prefix else str(k), out, depth + 1)
+    elif isinstance(obj, (int, float)) and not isinstance(obj, bool):
+        out.append({"label": prefix[:60], "value": obj})
+    return out
+
+
+def parse_pool_stats(fmt: str, main: Any, extra: Any = None) -> dict:
+    """JSON d'un pool → résumé commun : hashrate 1 h / 24 h (GH/s), meilleure share, record, dernière share,
+    workers, difficulté réseau, et lignes « extra » (étiquette, valeur) propres au format."""
+    out: dict[str, Any] = {"hashrate_1h": None, "hashrate_24h": None, "best_share": None, "best_ever": None,
+                           "last_share": None, "workers": None, "net_diff": None, "extra": []}
+    if not isinstance(main, dict):
+        raise ValueError("JSON inattendu (objet attendu)")
+    if fmt == "ckpool":
+        out.update(hashrate_1h=hr_to_ghs(main.get("hashrate1hr")), hashrate_24h=hr_to_ghs(main.get("hashrate1d")),
+                   best_share=_num(main.get("bestshare")), best_ever=_num(main.get("bestever")),
+                   last_share=_ts(main.get("lastshare")), workers=_int(main.get("workers")))
+        out["extra"] = [{"label": "Hashrate 5 min", "value": main.get("hashrate5m")},
+                        {"label": "Hashrate 7 j", "value": main.get("hashrate7d")},
+                        {"label": "Shares", "value": main.get("shares")}]
+    elif fmt == "public-pool":
+        workers = main.get("workers") if isinstance(main.get("workers"), list) else []
+        hrs = [hr_to_ghs(w.get("hashRate")) for w in workers if isinstance(w, dict)]
+        seen = [_ts(w.get("lastSeen")) for w in workers if isinstance(w, dict)]
+        out.update(hashrate_1h=sum(h for h in hrs if h) or None, best_ever=_num(main.get("bestDifficulty")),
+                   workers=_int(main.get("workersCount")) or len(workers),
+                   last_share=max((s for s in seen if s), default=None))
+        out["extra"] = [{"label": f"Worker {str(w.get('name') or '?')[:24]}",
+                         "value": f"{(hr_to_ghs(w.get('hashRate')) or 0) / 1000:.2f} TH/s"}
+                        for w in workers[:6] if isinstance(w, dict)]
+    elif fmt == "miningcore":
+        pool = main.get("pool") if isinstance(main.get("pool"), dict) else main
+        net = (pool.get("networkStats") or {}) if isinstance(pool, dict) else {}
+        out["net_diff"] = _num(net.get("networkDifficulty"))
+        if isinstance(extra, dict):
+            perf = extra.get("performance") or {}
+            ws = perf.get("workers") or {}
+            hr = sum((_num((w or {}).get("hashrate")) or 0) for w in ws.values()) if isinstance(ws, dict) else 0
+            out.update(hashrate_1h=hr / 1e9 if hr else None, workers=len(ws) if isinstance(ws, dict) else None,
+                       last_share=_ts(extra.get("lastShare") or perf.get("created")))
+            out["extra"] = [{"label": "Shares en attente", "value": extra.get("pendingShares")},
+                            {"label": "Solde en attente", "value": extra.get("pendingBalance")},
+                            {"label": "Payé aujourd'hui", "value": extra.get("todayPaid")},
+                            {"label": "Total payé", "value": extra.get("totalPaid")}]
+    elif fmt == "offchain":
+        a, d = main, extra if isinstance(extra, dict) else {}
+        chances, reward = d.get("chances") or {}, d.get("reward") or {}
+        connected = a.get("connected") or {}
+        share = a.get("shareExact")
+        if share is None and a.get("sharePercent") is not None:
+            share = (_num(a.get("sharePercent")) or 0) / 100
+        projected = _num(a.get("projectedValue"))
+        p_left = _num(chances.get("pRemainingWindow"))
+        out.update(hashrate_1h=hr_to_ghs(connected.get("hashRate")), best_ever=_num(a.get("bestDifficulty")),
+                   net_diff=_num((d.get("network") or {}).get("difficulty")))
+        out["offchain"] = {
+            "known": bool(a.get("known")), "share": share, "projected_sats": projected,
+            "expected_sats": projected * p_left if projected is not None and p_left is not None else None,
+            "excluded": a.get("excludedReason"),
+            "coinbase_sats": _num(a.get("coinbaseValue") or reward.get("coinbaseValue")),
+            "min_sats": _num(a.get("minOutputSats")) or 2100, "rank": a.get("rank"),
+            "participants": a.get("participants"),
+            "shares_counted": a.get("sharesCounted"), "pool_hashrate_ghs": hr_to_ghs(a.get("poolHashRate")),
+            "phase": a.get("phase"), "live_start": _ts(a.get("liveStart")), "live_end": _ts(a.get("liveEnd")),
+            "p_block_left": p_left, "p_block_24h": _num(chances.get("pFull24h")), "source_time": _ts(a.get("time")),
+        }
+    elif fmt == "raw":
+        out["extra"] = _flatten(main)
+    out["extra"] = [e for e in out["extra"] if e.get("value") not in (None, "")][:24]
+    return out
+
+
+def stats_address(pool: dict) -> str:
+    return urllib.parse.quote(pool["account"].split(".")[0], safe="")
 
 
 # ======================== FLUX EN DIRECT (WebSocket AxeOS) ========================
@@ -1101,7 +1237,7 @@ class History:
 # ======================== ÉTAT DU COCKPIT ========================
 class Cockpit:
     def __init__(self, config_path: Path, fetch=fetch_info, send=send_to_miner, history: bool = True,
-                 ws_open=ws_open, fetch_price=None):
+                 ws_open=ws_open, fetch_price=None, fetch_json=None):
         self.config_path = config_path
         self.config = load_config(config_path)
         self.history = History(config_path.parent / DB_NAME) if history else None
@@ -1121,6 +1257,8 @@ class Cockpit:
         self.fetch_price = fetch_price or fetch_price_eur
         self.prices: dict[str, dict] = {}
         self.prices_at = 0.0
+        self.fetch_json = fetch_json or fetch_json_url
+        self.stats_cache: dict[str, dict] = {}
 
     # ---------- mineurs ----------
     def miners(self) -> list[dict]:
@@ -1313,7 +1451,66 @@ class Cockpit:
         nets = [self.live.public_state(m)["net_diff"] for m in sc["miners"]]
         out["net_diff"] = max((n for n in nets if n), default=None)
         out["source"] = "local"
+        # Stats du site du pool : pour un mineur (son pool en cours) ou pour un pool.
+        pid = None
+        if sc["kind"] == "miner":
+            with self.lock:
+                m = self.find(sc["key"])
+                pid = self.pool_used(m, self.status.get(m["id"])) if m else None
+        elif sc["kind"] == "pool" and sc["key"] != "inconnu":
+            pid = sc["key"]
+        pool = next((p for p in sc["pools"] if p["id"] == pid), None)
+        if pool and pool.get("stats") not in (None, "none") and pool.get("stats_url"):
+            ext = self.pool_external(pool, refresh=query.get("refresh") == "1")
+            out["external"] = ext
+            out["source"] = "pool"
+            d = ext.get("data") or {}
+            if d.get("net_diff") and not out["net_diff"]:
+                out["net_diff"] = d["net_diff"]
+            if d.get("best_ever"):
+                out["best_ever"] = max(out["best_ever"] or 0, d["best_ever"])
+            if d.get("last_share"):
+                out["last_share"] = max(out["last_share"] or 0, d["last_share"])
         return 200, out
+
+    def pool_external(self, pool: dict, refresh: bool = False) -> dict:
+        """Stats lues sur le site du pool, 60 s de cache (axeos D-030). Retourne {format, cached, at, data|error}."""
+        key = f"{pool['id']}|{pool['stats']}|{pool['stats_url']}|{pool['account']}"
+        now = time.time()
+        c = self.stats_cache.get(key)
+        if c and now - c["at"] < (10 if refresh else STATS_TTL):
+            return {**c, "cached": True}
+        addr = stats_address(pool)
+        url = pool["stats_url"].replace("{address}", addr)
+        fmt = pool["stats"]
+        out: dict[str, Any] = {"format": fmt, "label": STATS_LABELS.get(fmt, fmt), "at": now, "cached": False,
+                               "host": urllib.parse.urlsplit(url).hostname}
+        try:
+            if fmt == "miningcore":
+                base = url.rstrip("/")
+                main = self.fetch_json(base)
+                miner = None
+                try:
+                    miner = self.fetch_json(f"{base}/miners/{addr}")
+                except (OSError, ValueError):
+                    miner = None
+                out["data"] = parse_pool_stats(fmt, main, miner)
+            elif fmt == "offchain":
+                base = url.rstrip("/")
+                a = self.fetch_json(f"{base}/address/{addr}")
+                try:
+                    d = self.fetch_json(f"{base}/data.json")
+                except (OSError, ValueError):
+                    d = {}
+                out["data"] = parse_pool_stats(fmt, a, d)
+            else:
+                out["data"] = parse_pool_stats(fmt, self.fetch_json(url))
+        except urllib.error.HTTPError as e:
+            out["error"] = f"Stats du pool : HTTP {e.code}."
+        except (OSError, ValueError) as e:
+            out["error"] = f"Stats du pool injoignables ({e.__class__.__name__})."
+        self.stats_cache[key] = out
+        return out
 
     def blocks_list(self, query: dict) -> tuple[int, dict]:
         sc, err = self.scope(query)

@@ -2,6 +2,16 @@
 
 Format : [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), versions [SemVer](https://semver.org/lang/fr/).
 
+## [0.6.1] — Stats du site du pool, accès direct aux mineurs
+
+### Ajouté
+- **Stats du site du pool** (SPEC § 16, D-029, D-030) : dans la fiche d'un pool, un format (CKPool, Public-Pool, Miningcore, Offchain ou « Autre, affichage brut ») et une URL (`{address}` remplacé par le compte), avec un guide F12. Lues par le serveur toutes les 60 s au plus, uniquement pour les pools qui ont une URL. Le bloc du pool affiche alors la source (« Direct » ou « Cache 60s », « Erreur pool »), le hashrate 1 h / 24 h et le record du pool, la dernière share, les workers et les valeurs propres au format (solde, payé, shares…).
+- **Pool partagé au prorata (Offchain)** : fenêtre de comptage avec compte à rebours, part du travail cumulé et sats projetés, rang, seuil de paiement, probabilité de bloc d'ici la fin et espérance.
+- Vue d'ensemble : bouton **« Ouvrir ↗ »** sur la carte de chaque mineur, qui mène à son onglet.
+
+### Modifié
+- Vue d'ensemble : l'historique global passe en bas de la page.
+
 ## [0.6.0] — Page du cockpit d'origine : direct, visualiseur, pool, rentabilité, blocs
 
 ### Ajouté
