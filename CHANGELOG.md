@@ -8,6 +8,9 @@ Format : [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), versions [Sem
 - README réécrit pour la v1 : fonctions, principes, limites, guide F12 pour les stats de pool, tableau « Testé sur », captures faites sur des mineurs simulés (`docs/captures/`).
 - Import de pools : une fiche avec une URL de stats est signalée (son site sera lu sur Internet), comme pour une saisie (D-030).
 
+### Corrigé
+- QR code de don Bitcoin : il contient l'adresse seule au lieu de l'URI `bitcoin:…`, que des wallets lisaient puis refusaient (D-039, commun D-012).
+
 ### Modifié
 - SPEC passée en v1.0 : objet, écrans, sécurité et interface décrivent ce qui est livré (D-038).
 

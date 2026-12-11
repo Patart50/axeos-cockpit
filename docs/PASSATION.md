@@ -15,6 +15,7 @@ Dernière mise à jour : 11 déc. 2026 (v1.0.0, J8 en PR).
 
 ## À faire par Arnaud
 
+0. Fusionner la PR commun-crypto #6 et poser le tag `v1.3.1` (QR Bitcoin = adresse seule, D-039) : sans ce tag, le job CI `soutien` de cette PR reste rouge.
 1. Essayer la branche sur le LV07 avant de fusionner : onglet « À propos » (scanner un QR avec un wallet, sans envoyer), export puis import des pools. La bascule groupée ne se teste qu'avec deux mineurs.
 2. Relire et fusionner la PR v1.0.0, puis poser le tag `v1.0.0` et créer la release (texte : section 1.0.0 du CHANGELOG).
 3. Le label `format de stats` est créé (11 déc. 2026).
