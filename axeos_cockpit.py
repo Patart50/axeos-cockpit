@@ -11,10 +11,12 @@ Licence AGPL-3.0. Créé par Arnaud (Patart50) : https://github.com/Patart50
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import http.server
 import ipaddress
 import json
+import math
 import os
 import re
 import secrets
@@ -30,11 +32,13 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import webbrowser
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
-__version__ = "0.4.1"
+__version__ = "0.6.0"
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8090
@@ -57,6 +61,12 @@ HOURLY_DAYS = 365        # puis agrégé à l'heure
 MAINTENANCE_INTERVAL = 600.0
 PERIODS = {"1h": 3600, "24h": 86400, "7d": 7 * 86400, "30d": 30 * 86400, "1y": 365 * 86400}
 MAX_POINTS = 360         # points renvoyés par courbe
+ENERGY_PERIODS = ("24h", "7d", "30d", "1y")
+MAX_KWH_PRICE = Decimal("10")
+PRICE_INTERVAL = 600.0   # s, cours relus au plus toutes les 10 min (si activés)
+PRICE_API = "https://api.coinpaprika.com/v1/tickers/{id}?quotes=EUR"
+RE_PRICE_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,59}$")
+MAX_BLOCK_REWARD = Decimal("1000000000")
 CONFIG_VERSION = 1
 
 CONTENT_TYPES = {
@@ -93,7 +103,29 @@ RE_ID = re.compile(r"^[a-f0-9]{8}$")
 
 
 def empty_config() -> dict:
-    return {"version": CONFIG_VERSION, "miners": [], "pools": []}
+    return {"version": CONFIG_VERSION, "miners": [], "pools": [],
+            "settings": {"kwh_price": None, "prices_enabled": False}}
+
+
+def validate_settings(data: Any) -> tuple[dict | None, str | None]:
+    """Réglages (SPEC § 18) : prix du kWh en euros, en Decimal, gardé en texte (vide = non renseigné) ;
+    cours CoinPaprika (désactivés par défaut : aucun appel internet sans accord, axeos D-011)."""
+    if not isinstance(data, dict):
+        return None, "Corps JSON invalide."
+    prices = data.get("prices_enabled") is True
+    raw = data.get("kwh_price")
+    if raw is None or str(raw).strip() == "":
+        return {"kwh_price": None, "prices_enabled": prices}, None
+    txt = str(raw).strip().replace(",", ".").replace(" ", "")
+    try:
+        price = Decimal(txt)
+    except InvalidOperation:
+        return None, "Prix du kWh invalide : un nombre en euros, ex. 0,2016."
+    if not price.is_finite() or price < 0 or price > MAX_KWH_PRICE:
+        return None, "Prix du kWh invalide : entre 0 et 10 € par kWh."
+    if price.as_tuple().exponent < -6:
+        return None, "Prix du kWh : 6 décimales au plus."
+    return {"kwh_price": format(price.normalize() if price else Decimal(0), "f"), "prices_enabled": prices}, None
 
 
 def clean_miner_host(raw: Any) -> tuple[str | None, str | None]:
@@ -168,6 +200,11 @@ def load_config(path: Path) -> dict:
             continue
         seen_pool_ids.add(p["id"])
         cfg["pools"].append(p)
+    settings, err = validate_settings(raw.get("settings") or {})
+    if err:
+        print(f"[CONFIG] Réglages ignorés : {err}", file=sys.stderr)
+    else:
+        cfg["settings"] = settings
     return cfg
 
 
@@ -323,11 +360,25 @@ def validate_pool(data: Any, existing: dict | None = None) -> tuple[dict | None,
     password = str(data.get("password") if data.get("password") not in (None, "") else "x")
     if len(password) > 64 or re.search(r"\s", password):
         return None, "Mot de passe stratum invalide (64 caractères max, sans espace).", warnings
+    price_id = str(data.get("price_id") or "").strip().lower()
+    if price_id and not RE_PRICE_ID.match(price_id):
+        return None, "Identifiant de cours invalide : celui de CoinPaprika, ex. btc-bitcoin.", warnings
+    reward_raw = str(data.get("block_reward") or "").strip().replace(",", ".").replace(" ", "")
+    reward = None
+    if reward_raw:
+        try:
+            r = Decimal(reward_raw)
+        except InvalidOperation:
+            return None, "Récompense de bloc invalide : un nombre de coins, ex. 3,125.", warnings
+        if not r.is_finite() or r <= 0 or r > MAX_BLOCK_REWARD or r.as_tuple().exponent < -8:
+            return None, "Récompense de bloc invalide : nombre positif, 8 décimales au plus.", warnings
+        reward = format(r.normalize(), "f")
     pid = existing["id"] if existing else str(data.get("id") or "")
     if not RE_ID.match(pid):
         pid = secrets.token_hex(4)
     return {"id": pid, "name": name, "coin": coin, "mode": mode, "host": host, "port": port,
-            "account": account, "password": password, "add_worker": add_worker}, None, warnings
+            "account": account, "password": password, "add_worker": add_worker,
+            "price_id": price_id or None, "block_reward": reward}, None, warnings
 
 
 def stratum_user(pool: dict, worker: str) -> str:
@@ -405,6 +456,17 @@ def fetch_info(host: str, timeout: float = MINER_TIMEOUT) -> dict:
     if not isinstance(info, dict) or "stratumURL" not in info:
         raise MinerError("réponse sans configuration stratum (est-ce bien un mineur AxeOS ?)")
     return info
+
+
+def fetch_price_eur(price_id: str, timeout: float = 10.0) -> Decimal:
+    """Cours en euros (CoinPaprika), lu en Decimal. Appelé seulement si l'utilisateur l'a activé."""
+    url = PRICE_API.format(id=urllib.parse.quote(price_id))
+    req = urllib.request.Request(url, headers={"Accept": "application/json",  # noqa: S310 — URL https fixe
+                                                "User-Agent": f"axeos-cockpit/{__version__}"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:  # noqa: S310 — URL https fixe
+        data = json.loads(r.read(MAX_MINER_RESPONSE), parse_float=Decimal)
+    price = data["quotes"]["EUR"]["price"]
+    return price if isinstance(price, Decimal) else Decimal(str(price))
 
 
 WRITE_ROUTES = {("PATCH", "/api/system"), ("POST", "/api/system/restart")}
@@ -508,6 +570,271 @@ def normalize_info(info: dict) -> dict:
     }
 
 
+# ======================== FLUX EN DIRECT (WebSocket AxeOS) ========================
+# Le cockpit lit le flux de logs de chaque mineur (ws://mineur/api/ws, comme l'interface AxeOS),
+# en extrait les résolutions ASIC, les shares envoyées, les réponses de la pool, le job et la
+# difficulté réseau (SPEC § 19, D-036). Client WebSocket minimal, bibliothèque standard.
+WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+WS_MAX_FRAME = 1024 * 1024
+WS_RETRY = (5.0, 60.0)          # s, reconnexion : premier délai, délai maximal
+LIVE_MAX_EVENTS = 20000         # événements gardés en mémoire, tous mineurs
+LIVE_SNAPSHOT_S = 300           # s, ce que reçoit une page qui s'ouvre
+LIVE_MAX_REPLY = 4000           # événements par réponse
+RE_ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+RE_ASIC = re.compile(r"asic_result:.*?(?:ASIC\s*nr|AsicNr|asic_nr)\s*:?\s*(\d+).*?Nonce\s+([0-9A-Fa-f]{1,16})"
+                     r".*?diff\s+([0-9]+(?:\.[0-9]+)?)\s+of\s+([0-9]+(?:\.[0-9]+)?)", re.I)
+RE_STRATUM = re.compile(r"stratum_api:\s*(tx|rx):\s*(\{.*\})\s*$")
+RE_POWER = re.compile(r"vout:\s*([0-9.]+)\s*,\s*iout:\s*([0-9.]+)", re.I)
+
+
+def nbits_to_diff(nbits: Any) -> float | None:
+    """Difficulté réseau à partir du champ nbits d'un mining.notify (hex, 8 caractères)."""
+    try:
+        v = int(str(nbits), 16)
+    except (TypeError, ValueError):
+        return None
+    exp, mant = v >> 24, v & 0xFFFFFF
+    if mant == 0 or exp < 3:
+        return None
+    target = mant << (8 * (exp - 3))
+    return (0xFFFF << 208) / target if target else None
+
+
+def parse_log_line(line: str) -> dict:
+    """Une ligne de log AxeOS → événement. kind : res, submit, result, notify, vardiff, power ou None.
+    cat (filtre de la console) : shares, stratum, power ou other."""
+    text = RE_ANSI.sub("", line).strip()
+    out: dict[str, Any] = {"text": text[:2000], "kind": None, "cat": "other"}
+    m = RE_ASIC.search(text)
+    if m:
+        out.update(kind="res", cat="shares", asic=int(m.group(1)), nonce=m.group(2).upper(),
+                   diff=float(m.group(3)), vardiff=float(m.group(4)))
+        return out
+    m = RE_STRATUM.search(text)
+    if m:
+        out["cat"] = "stratum"
+        try:
+            msg = json.loads(m.group(2))
+        except ValueError:
+            return out
+        if not isinstance(msg, dict):
+            return out
+        method, params = msg.get("method"), msg.get("params")
+        if m.group(1) == "tx" and method == "mining.submit" and isinstance(params, list) and len(params) >= 5:
+            out.update(kind="submit", cat="shares", id=msg.get("id"), nonce=str(params[4]).upper())
+        elif m.group(1) == "rx" and method == "mining.notify" and isinstance(params, list) and len(params) >= 7:
+            out.update(kind="notify", job=str(params[0])[:32], net_diff=nbits_to_diff(params[6]),
+                       merkle=len(params[4]) if isinstance(params[4], list) else None,
+                       clean=bool(params[8]) if len(params) > 8 else None)
+        elif m.group(1) == "rx" and method == "mining.set_difficulty" and isinstance(params, list) and params:
+            out.update(kind="vardiff", value=_num(params[0]))
+        elif m.group(1) == "rx" and method is None and "result" in msg and msg.get("id") is not None:
+            err = msg.get("error")
+            reason = None
+            if err:
+                reason = str(err[1] if isinstance(err, list) and len(err) > 1 else
+                             err.get("message") if isinstance(err, dict) else err)[:80]
+            out.update(kind="result", cat="shares", id=msg.get("id"), accepted=msg.get("result") is True and not err,
+                       reason=reason)
+        return out
+    m = RE_POWER.search(text)
+    if m or "power" in text[:40].lower() or "temp" in text[:60].lower():
+        out["cat"] = "power"
+        if m:
+            out.update(kind="power", vout=float(m.group(1)), iout=float(m.group(2)))
+    return out
+
+
+class WsError(Exception):
+    pass
+
+
+def ws_open(host: str, timeout: float = MINER_TIMEOUT) -> tuple[socket.socket, bytes]:
+    """Poignée de main WebSocket vers ws://host/api/ws. Retourne la socket et les octets déjà lus."""
+    name, _, port = host.rpartition(":") if host.count(":") == 1 else (host, "", "")
+    name = name or host
+    sock = socket.create_connection((name, int(port or 80)), timeout=timeout)
+    try:
+        key = base64.b64encode(os.urandom(16)).decode()
+        sock.sendall((f"GET /api/ws HTTP/1.1\r\nHost: {host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                      f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n").encode())
+        buf = b""
+        while b"\r\n\r\n" not in buf:
+            chunk = sock.recv(4096)
+            if not chunk or len(buf) > 16384:
+                raise WsError("Réponse WebSocket invalide.")
+            buf += chunk
+        head, _, rest = buf.partition(b"\r\n\r\n")
+        lines = head.decode("latin-1").split("\r\n")
+        if " 101 " not in lines[0] + " ":
+            raise WsError(f"Flux de logs refusé ({lines[0][:60]}).")
+        digest = hashlib.sha1((key + WS_GUID).encode()).digest()  # noqa: S324 — imposé par RFC 6455
+        expected = base64.b64encode(digest).decode()
+        accept = next((ln.split(":", 1)[1].strip() for ln in lines[1:]
+                       if ln.lower().startswith("sec-websocket-accept:")), "")
+        if accept != expected:
+            raise WsError("Clé WebSocket incorrecte.")
+        return sock, rest
+    except BaseException:
+        sock.close()
+        raise
+
+
+def ws_frame(opcode: int, payload: bytes = b"") -> bytes:
+    """Trame client (masquée, RFC 6455 § 5.3)."""
+    mask = os.urandom(4)
+    n = len(payload)
+    head = bytes([0x80 | opcode])
+    head += bytes([0x80 | n]) if n < 126 else bytes([0x80 | 126]) + n.to_bytes(2, "big")
+    return head + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
+
+
+class WsReader:
+    def __init__(self, sock: socket.socket, initial: bytes = b""):
+        self.sock, self.buf = sock, initial
+
+    def _need(self, n: int) -> bytes:
+        while len(self.buf) < n:
+            chunk = self.sock.recv(65536)
+            if not chunk:
+                raise WsError("Flux de logs fermé par le mineur.")
+            self.buf += chunk
+        out, self.buf = self.buf[:n], self.buf[n:]
+        return out
+
+    def message(self) -> str | None:
+        """Prochain message texte (None pour une trame de contrôle traitée)."""
+        parts: list[bytes] = []
+        while True:
+            b0, b1 = self._need(2)
+            fin, opcode, masked, n = b0 & 0x80, b0 & 0x0F, b1 & 0x80, b1 & 0x7F
+            if n == 126:
+                n = int.from_bytes(self._need(2), "big")
+            elif n == 127:
+                n = int.from_bytes(self._need(8), "big")
+            if n > WS_MAX_FRAME:
+                raise WsError("Trame WebSocket trop grande.")
+            mask = self._need(4) if masked else None
+            data = self._need(n)
+            if mask:
+                data = bytes(b ^ mask[i % 4] for i, b in enumerate(data))
+            if opcode == 8:
+                raise WsError("Flux de logs fermé par le mineur.")
+            if opcode == 9:
+                self.sock.sendall(ws_frame(0xA, data[:125]))
+                return None
+            if opcode == 0xA:
+                return None
+            parts.append(data)
+            if sum(len(p) for p in parts) > WS_MAX_FRAME:
+                raise WsError("Message WebSocket trop grand.")
+            if fin:
+                return b"".join(parts).decode("utf-8", "replace")
+
+
+class LiveHub:
+    """Événements en direct de tous les mineurs, numérotés (seq) pour que la page ne lise que la suite."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.seq = 0
+        self.events: deque = deque(maxlen=LIVE_MAX_EVENTS)
+        self.state: dict[str, dict] = {}
+
+    def miner(self, mid: str) -> dict:
+        st = self.state.get(mid)
+        if st is None:
+            st = self.state[mid] = {"connected": False, "error": None, "job": None, "net_diff": None,
+                                    "merkle": None, "vardiff": None, "vout": None, "iout": None,
+                                    "pending": {}, "recent": deque(maxlen=64), "latency": deque(maxlen=20),
+                                    "last_share": None, "since": None}
+        return st
+
+    def push(self, mid: str, ev: dict, now: float) -> dict:
+        with self.lock:
+            self.seq += 1
+            ev = {**ev, "seq": self.seq, "t": now, "miner": mid}
+            self.events.append(ev)
+        return ev
+
+    def handle(self, mid: str, line: str, now: float) -> dict | None:
+        """Traite une ligne. Retourne la share jugée par la pool (à enregistrer), sinon None."""
+        ev = parse_log_line(line)
+        if not ev["text"]:
+            return None
+        with self.lock:
+            st = self.miner(mid)
+        kind = ev.pop("kind")
+        self.push(mid, {"type": "log", "text": ev["text"], "cat": ev["cat"]}, now)
+        if kind == "res":
+            with self.lock:
+                st["recent"].append((ev["nonce"], ev["diff"]))
+                if ev["vardiff"]:
+                    st["vardiff"] = ev["vardiff"]
+            self.push(mid, {"type": "res", "asic": ev["asic"], "nonce": ev["nonce"], "diff": ev["diff"],
+                            "vardiff": ev["vardiff"]}, now)
+        elif kind == "submit":
+            with self.lock:
+                diff = next((d for n, d in reversed(st["recent"]) if n == ev["nonce"]), None)
+                st["pending"][ev["id"]] = (now, ev["nonce"], diff)
+                if len(st["pending"]) > 200:
+                    st["pending"].pop(next(iter(st["pending"])))
+            self.push(mid, {"type": "submit", "id": ev["id"], "nonce": ev["nonce"], "diff": diff}, now)
+        elif kind == "result":
+            with self.lock:
+                sent = st["pending"].pop(ev["id"], None)
+            if sent is None:
+                return None
+            latency = round((now - sent[0]) * 1000)
+            with self.lock:
+                st["latency"].append(latency)
+                st["last_share"] = now
+                net = st["net_diff"]
+                job = st["job"]
+            out = {"type": "result", "id": ev["id"], "nonce": sent[1], "diff": sent[2], "accepted": ev["accepted"],
+                   "reason": ev["reason"], "latency_ms": latency,
+                   "block": bool(sent[2] and net and sent[2] >= net)}
+            self.push(mid, out, now)
+            return {**out, "net_diff": net, "job": job}
+        elif kind == "notify":
+            with self.lock:
+                st.update(job=ev["job"], merkle=ev["merkle"])
+                if ev["net_diff"]:
+                    st["net_diff"] = ev["net_diff"]
+            self.push(mid, {"type": "notify", "job": ev["job"], "net_diff": ev["net_diff"],
+                            "merkle": ev["merkle"]}, now)
+        elif kind == "vardiff" and ev.get("value"):
+            with self.lock:
+                st["vardiff"] = ev["value"]
+            self.push(mid, {"type": "vardiff", "value": ev["value"]}, now)
+        elif kind == "power":
+            with self.lock:
+                st.update(vout=ev["vout"], iout=ev["iout"])
+        return None
+
+    def public_state(self, mid: str) -> dict:
+        with self.lock:
+            st = self.miner(mid)
+            lat = list(st["latency"])
+            return {k: st[k] for k in ("connected", "error", "job", "net_diff", "merkle", "vardiff", "vout", "iout",
+                                       "last_share", "since")} | {
+                "latency_ms": round(sum(lat) / len(lat)) if lat else None}
+
+    def since(self, seq: int, miners: set[str], now: float, logs: bool) -> tuple[int, list[dict]]:
+        with self.lock:
+            last = self.seq
+            if seq > last:           # le cockpit a redémarré : on repart du début
+                seq = 0
+            floor = now - LIVE_SNAPSHOT_S if seq == 0 else 0
+            out = [e for e in self.events if e["seq"] > seq and e["miner"] in miners and e["t"] >= floor
+                   and (logs or e["type"] != "log")]
+        return last, out[-LIVE_MAX_REPLY:]
+
+    def forget(self, mid: str) -> None:
+        with self.lock:
+            self.state.pop(mid, None)
+
+
 # ======================== HISTORIQUE (SQLite) ========================
 class History:
     """Historique des mineurs (SPEC § 13, axeos D-026) : un échantillon par mineur et par minute,
@@ -539,6 +866,7 @@ class History:
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("PRAGMA synchronous=NORMAL")
         self.db.executescript(self.SCHEMA)
+        self.db.executescript(self.SCHEMA_LIVE)
         try:
             os.chmod(path, 0o600)
         except OSError:
@@ -591,6 +919,7 @@ class History:
                     FROM samples s WHERE ts < ? GROUP BY miner_id, ts / 3600""", (cutoff,))
                 self.db.execute("DELETE FROM samples WHERE ts < ?", (cutoff,))
                 self.db.execute("DELETE FROM hourly WHERE ts < ?", (int(now - HOURLY_DAYS * 86400),))
+                self.db.execute("DELETE FROM shares WHERE ts < ?", (now - DETAIL_DAYS * 86400,))
                 self.db.execute("COMMIT")
             except Exception:
                 self.db.execute("ROLLBACK")
@@ -598,21 +927,139 @@ class History:
 
     def delete_miner(self, miner_id: str) -> None:
         with self.lock:
-            self.db.execute("DELETE FROM samples WHERE miner_id = ?", (miner_id,))
-            self.db.execute("DELETE FROM hourly WHERE miner_id = ?", (miner_id,))
+            for table in ("samples", "hourly", "shares", "records", "blocks"):
+                self.db.execute(f"DELETE FROM {table} WHERE miner_id = ?", (miner_id,))  # noqa: S608 — noms fixes
         self.last.pop(miner_id, None)
 
+    # ---------- shares, records et blocs (flux en direct, SPEC § 19) ----------
+    SCHEMA_LIVE = """
+    CREATE TABLE IF NOT EXISTS shares (
+        ts REAL NOT NULL, miner_id TEXT NOT NULL, pool_id TEXT, diff REAL, accepted INTEGER NOT NULL, reason TEXT
+    );
+    CREATE INDEX IF NOT EXISTS shares_ts ON shares (ts);
+    CREATE TABLE IF NOT EXISTS records (
+        miner_id TEXT NOT NULL, pool_id TEXT NOT NULL, best REAL NOT NULL, ts REAL NOT NULL,
+        PRIMARY KEY (miner_id, pool_id)
+    ) WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS blocks (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL NOT NULL, miner_id TEXT NOT NULL, pool_id TEXT,
+        pool_name TEXT, coin TEXT, diff REAL, net_diff REAL, accepted INTEGER, reason TEXT, job TEXT
+    );
+    """
+
+    def record_share(self, now: float, miner_id: str, pool: dict | None, share: dict) -> None:
+        pid = pool["id"] if pool else None
+        with self.lock:
+            self.db.execute("INSERT INTO shares VALUES (?,?,?,?,?,?)",
+                            (now, miner_id, pid, share.get("diff"), int(bool(share.get("accepted"))),
+                             share.get("reason")))
+            if share.get("accepted") and share.get("diff"):
+                self.db.execute(
+                    "INSERT INTO records VALUES (?,?,?,?) ON CONFLICT (miner_id, pool_id) DO UPDATE SET "
+                    "best = excluded.best, ts = excluded.ts WHERE excluded.best > records.best",
+                    (miner_id, pid or "inconnu", share["diff"], now))
+            if share.get("block"):
+                self.db.execute(
+                    "INSERT INTO blocks (ts, miner_id, pool_id, pool_name, coin, diff, net_diff, accepted, reason, "
+                    "job) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                    (now, miner_id, pid, pool["name"] if pool else None, pool["coin"] if pool else None,
+                     share.get("diff"), share.get("net_diff"), int(bool(share.get("accepted"))), share.get("reason"),
+                     share.get("job")))
+
+    @staticmethod
+    def _scope_sql(miner_ids: list[str], pool_ids: list[str] | None, with_unknown: bool = False) -> tuple[str, list]:
+        """Filtre « mineurs de la portée » et, pour un pool ou un asset, « pools de la portée »."""
+        if not miner_ids:
+            return "0", []
+        where = f"miner_id IN ({','.join('?' * len(miner_ids))})"
+        args: list = list(miner_ids)
+        if pool_ids is not None:
+            parts = [f"pool_id IN ({','.join('?' * len(pool_ids))})"] if pool_ids else []
+            if with_unknown:
+                parts.append("pool_id IS NULL OR pool_id = 'inconnu'")
+            where += f" AND ({' OR '.join(parts) or '0'})"
+            args += pool_ids
+        return where, args
+
+    def pool_stats(self, now: float, miner_ids: list[str], pool_ids: list[str] | None,
+                   with_unknown: bool = False) -> dict:
+        where, args = self._scope_sql(miner_ids, pool_ids, with_unknown)
+        day = now - 86400
+        with self.lock:
+            best24, acc, rej, last = self.db.execute(
+                f"SELECT MAX(CASE WHEN accepted THEN diff END), SUM(accepted), SUM(1 - accepted), MAX(ts) "  # noqa: S608 — filtres en paramètres « ? »
+                f"FROM shares WHERE ts >= ? AND {where}", (day, *args)).fetchone()
+            hours = self.db.execute(
+                f"SELECT CAST((ts - ?) / 3600 AS INTEGER), MAX(diff) FROM shares "  # noqa: S608 — filtres en paramètres « ? »
+                f"WHERE ts >= ? AND accepted AND {where} GROUP BY 1", (day, day, *args)).fetchall()
+            reasons = self.db.execute(
+                f"SELECT COALESCE(reason, 'refusée'), COUNT(*) FROM shares WHERE ts >= ? AND NOT accepted AND {where} "  # noqa: S608 — filtres en paramètres « ? »
+                f"GROUP BY 1 ORDER BY 2 DESC", (day, *args)).fetchall()
+            best_ever = self.db.execute(f"SELECT MAX(best) FROM records WHERE {where}", args).fetchone()[0]  # noqa: S608 — filtres en paramètres « ? »
+            last_ever = self.db.execute(f"SELECT MAX(ts) FROM shares WHERE {where}", args).fetchone()[0]  # noqa: S608 — filtres en paramètres « ? »
+            hr = {}
+            for span in (3600, 86400):
+                hr[span] = self.db.execute(
+                    f"SELECT SUM(h) FROM (SELECT AVG(hashrate) AS h FROM samples WHERE ts >= ? AND {where} "  # noqa: S608 — filtres en paramètres « ? »
+                    f"GROUP BY miner_id)", (now - span, *args)).fetchone()[0]
+        per_hour = [None] * 24
+        for i, d in hours:
+            if 0 <= i < 24:
+                per_hour[i] = d
+        return {"best_24h": best24, "accepted_24h": acc or 0, "rejected_24h": rej or 0,
+                "last_share": last or last_ever, "best_ever": best_ever, "best_per_hour": per_hour,
+                "rejects": [{"reason": r, "count": n} for r, n in reasons],
+                "hashrate_1h": hr[3600], "hashrate_24h": hr[86400]}
+
+    def blocks(self, miner_ids: list[str], pool_ids: list[str] | None, with_unknown: bool = False,
+               start: float = 0) -> list[dict]:
+        where, args = self._scope_sql(miner_ids, pool_ids, with_unknown)
+        with self.lock:
+            rows = self.db.execute(
+                f"SELECT id, ts, miner_id, pool_id, pool_name, coin, diff, net_diff, accepted, reason, job FROM blocks "  # noqa: S608 — filtres en paramètres « ? »
+                f"WHERE ts >= ? AND {where} ORDER BY ts DESC LIMIT 500", (start, *args)).fetchall()
+        keys = ("id", "ts", "miner_id", "pool_id", "pool_name", "coin", "diff", "net_diff", "accepted", "reason", "job")
+        return [dict(zip(keys, r, strict=True)) | {"accepted": bool(r[8])} for r in rows]
+
+    def first_ts(self) -> float | None:
+        with self.lock:
+            a = self.db.execute("SELECT MIN(ts) FROM samples").fetchone()[0]
+            b = self.db.execute("SELECT MIN(ts) FROM hourly").fetchone()[0]
+        vals = [v for v in (a, b) if v is not None]
+        return min(vals) if vals else None
+
+
+    @staticmethod
+    def _where(miner_id: str | None, pool_key: str | None, pool_ids: list[str] | None,
+               with_unknown: bool) -> tuple[str, list]:
+        """Filtre SQL : un mineur, un pool, un ensemble de pools (un asset) ou tout le parc."""
+        if miner_id is not None:
+            return "miner_id = ?", [miner_id]
+        if pool_ids is not None:
+            parts, args = [], []
+            if pool_ids:
+                parts.append(f"pool_id IN ({','.join('?' * len(pool_ids))})")
+                args.extend(pool_ids)
+            if with_unknown:
+                parts.append("pool_id IS NULL")
+            return (f"({' OR '.join(parts)})" if parts else "0"), args
+        if pool_key == "*":
+            return "1", []
+        return ("pool_id IS NULL", []) if pool_key == "inconnu" else ("pool_id = ?", [pool_key])
+
     def series(self, period: str, now: float, miner_id: str | None = None,
-               pool_key: str | None = None) -> dict:
-        """Courbe d'un mineur, ou cumul d'un pool (« inconnu » pour les mineurs sans fiche).
-        Points regroupés en au plus MAX_POINTS intervalles."""
+               pool_key: str | None = None, pool_ids: list[str] | None = None,
+               with_unknown: bool = False, miner_ids: list[str] | None = None) -> dict:
+        """Courbe d'un mineur, ou cumul d'un pool (« inconnu » pour les mineurs sans fiche),
+        d'un asset (ses pools) ou de tout le parc (« * »). Au plus MAX_POINTS intervalles.
+        miner_ids : limite un cumul aux mineurs encore déclarés (un mineur retiré n'y compte plus)."""
         span = PERIODS[period]
         start = int(now - span)
         bucket = max(60, -(-span // MAX_POINTS) // 60 * 60)
-        if miner_id is not None:
-            where, args = "miner_id = ?", [miner_id]
-        else:
-            where, args = ("pool_id IS NULL", []) if pool_key == "inconnu" else ("pool_id = ?", [pool_key])
+        where, args = self._where(miner_id, pool_key, pool_ids, with_unknown)
+        if miner_ids is not None:
+            where = f"{where} AND miner_id IN ({','.join('?' * len(miner_ids))})" if miner_ids else "0"
+            args = [*args, *miner_ids]
         points: dict[int, dict] = {}
         with self.lock:
             for table in ("samples", "hourly"):      # le détail minute d'abord : il prime
@@ -633,10 +1080,28 @@ class History:
         return {"period": period, "bucket": bucket, "start": start, "end": int(now),
                 "points": [points[k] for k in sorted(points)]}
 
+    def energy(self, start: float) -> list[tuple[str, str | None, float, int]]:
+        """Énergie consommée depuis start (SPEC § 18) : (mineur, pool, Wh, minutes mesurées).
+        Un échantillon minute vaut P × 1 min ; une ligne horaire vaut P moyen × n minutes."""
+        out: dict[tuple[str, str | None], list] = {}
+        with self.lock:
+            rows = self.db.execute(
+                "SELECT miner_id, pool_id, SUM(power), COUNT(power) FROM samples "
+                "WHERE ts >= ? AND power IS NOT NULL GROUP BY miner_id, pool_id", (int(start),)).fetchall()
+            rows += self.db.execute(
+                "SELECT miner_id, pool_id, SUM(power * n), SUM(n) FROM hourly "
+                "WHERE ts >= ? AND power IS NOT NULL GROUP BY miner_id, pool_id", (int(start),)).fetchall()
+        for mid, pool, watt_minutes, minutes in rows:
+            acc = out.setdefault((mid, pool), [0.0, 0])
+            acc[0] += (watt_minutes or 0.0) / 60.0
+            acc[1] += int(minutes or 0)
+        return [(mid, pool, wh, n) for (mid, pool), (wh, n) in out.items()]
+
 
 # ======================== ÉTAT DU COCKPIT ========================
 class Cockpit:
-    def __init__(self, config_path: Path, fetch=fetch_info, send=send_to_miner, history: bool = True):
+    def __init__(self, config_path: Path, fetch=fetch_info, send=send_to_miner, history: bool = True,
+                 ws_open=ws_open, fetch_price=None):
         self.config_path = config_path
         self.config = load_config(config_path)
         self.history = History(config_path.parent / DB_NAME) if history else None
@@ -650,6 +1115,12 @@ class Cockpit:
         self.stop = threading.Event()
         self.allow_shutdown = True
         self.shutdown_requested = threading.Event()
+        self.live = LiveHub()
+        self.live_threads: dict[tuple[str, str], threading.Thread] = {}
+        self.ws_open = ws_open
+        self.fetch_price = fetch_price or fetch_price_eur
+        self.prices: dict[str, dict] = {}
+        self.prices_at = 0.0
 
     # ---------- mineurs ----------
     def miners(self) -> list[dict]:
@@ -703,7 +1174,19 @@ class Cockpit:
         period = query.get("period", "24h")
         if period not in PERIODS:
             return 400, {"error": "Période invalide (1h, 24h, 7d, 30d, 1y)."}
-        mid, pool = query.get("miner"), query.get("pool")
+        mid, pool, coin = query.get("miner"), query.get("pool"), query.get("coin")
+        with self.lock:
+            current = [m["id"] for m in self.config["miners"]]
+        if query.get("all") == "1":
+            return 200, self.history.series(period, time.time(), pool_key="*", miner_ids=current)
+        if coin:
+            coin = coin.upper()
+            if coin != "?" and not RE_COIN.match(coin):
+                return 400, {"error": "Asset invalide."}
+            with self.lock:
+                ids = [p["id"] for p in self.config["pools"] if p["coin"] == coin]
+            return 200, self.history.series(period, time.time(), pool_ids=ids, with_unknown=coin == "?",
+                                            miner_ids=current)
         if mid:
             if not self.find(mid):
                 return 404, {"error": "Mineur inconnu."}
@@ -711,8 +1194,392 @@ class Cockpit:
         if pool:
             if pool != "inconnu" and not self.find_pool(pool):
                 return 404, {"error": "Pool inconnu."}
-            return 200, self.history.series(period, time.time(), pool_key=pool)
-        return 400, {"error": "Paramètre miner ou pool attendu."}
+            return 200, self.history.series(period, time.time(), pool_key=pool, miner_ids=current)
+        return 400, {"error": "Paramètre miner, pool, coin ou all attendu."}
+
+    # ---------- portée : un mineur, un pool, un asset ou tout le parc ----------
+    def scope(self, query: dict) -> tuple[dict | None, str | None]:
+        """Mineurs et pools concernés par une requête (?miner=, ?pool=, ?coin= ou ?all=1)."""
+        with self.lock:
+            miners = [m["id"] for m in self.config["miners"]]
+            pools = [dict(p) for p in self.config["pools"]]
+            used = {m["id"]: self.pool_used(m, self.status.get(m["id"])) for m in self.config["miners"]}
+        mid, pid, coin = query.get("miner"), query.get("pool"), query.get("coin")
+        if mid:
+            if mid not in miners:
+                return None, "Mineur introuvable."
+            return {"kind": "miner", "key": mid, "miners": [mid], "pool_ids": None, "unknown": False,
+                    "pools": pools}, None
+        if pid:
+            if pid != "inconnu" and not any(p["id"] == pid for p in pools):
+                return None, "Pool introuvable."
+            members = [m for m in miners if (used[m] or "inconnu") == pid]
+            return {"kind": "pool", "key": pid, "miners": members, "pool_ids": [] if pid == "inconnu" else [pid],
+                    "unknown": pid == "inconnu", "pools": pools}, None
+        if coin:
+            coin = coin.upper()
+            if coin != "?" and not RE_COIN.match(coin):
+                return None, "Asset invalide."
+            ids = [p["id"] for p in pools if p["coin"] == coin]
+            members = [m for m in miners if (used[m] in ids) or (coin == "?" and used[m] is None)]
+            return {"kind": "coin", "key": coin, "miners": members, "pool_ids": ids, "unknown": coin == "?",
+                    "pools": pools}, None
+        if query.get("all") == "1":
+            return {"kind": "all", "key": "*", "miners": miners, "pool_ids": None, "unknown": False,
+                    "pools": pools}, None
+        return None, "Paramètre miner, pool, coin ou all attendu."
+
+    # ---------- flux en direct ----------
+    def ensure_live(self) -> None:
+        """Un fil de lecture du flux de logs par mineur ; il s'arrête seul si le mineur est retiré ou change d'IP."""
+        for m in self.miners():
+            key = (m["id"], m["host"])
+            t = self.live_threads.get(key)
+            if t is None or not t.is_alive():
+                t = threading.Thread(target=self._live_loop, args=(m["id"], m["host"]), daemon=True)
+                self.live_threads[key] = t
+                t.start()
+
+    def _live_loop(self, mid: str, host: str) -> None:
+        delay = WS_RETRY[0]
+        while not self.stop.is_set():
+            m = self.find(mid)
+            if not m or m["host"] != host:
+                return
+            st = self.live.miner(mid)
+            try:
+                sock, rest = self.ws_open(host)
+            except (OSError, WsError) as e:
+                st.update(connected=False, error=str(e) if isinstance(e, WsError) else "Flux de logs injoignable.")
+                self.stop.wait(delay)
+                delay = min(WS_RETRY[1], delay * 2)
+                continue
+            delay = WS_RETRY[0]
+            st.update(connected=True, error=None, since=time.time())
+            try:
+                sock.settimeout(90)
+                reader = WsReader(sock, rest)
+                while not self.stop.is_set():
+                    msg = reader.message()
+                    if msg is None:
+                        continue
+                    m = self.find(mid)
+                    if not m or m["host"] != host:
+                        return
+                    for line in msg.splitlines():
+                        self.on_live_line(m, line, time.time())
+            except (OSError, WsError) as e:
+                st.update(connected=False, error=str(e) if isinstance(e, WsError) else "Flux de logs interrompu.")
+            finally:
+                sock.close()
+            self.stop.wait(delay)
+
+    def on_live_line(self, m: dict, line: str, now: float) -> None:
+        share = self.live.handle(m["id"], line, now)
+        if share is None or not self.history:
+            return
+        with self.lock:
+            pid = self.pool_used(m, self.status.get(m["id"]))
+            pool = dict(self.find_pool(pid)) if pid and self.find_pool(pid) else None
+        try:
+            self.history.record_share(now, m["id"], pool, share)
+        except sqlite3.Error as e:
+            print(f"[HISTORIQUE] Share non enregistrée : {e}", file=sys.stderr)
+        if share.get("block"):
+            print(f"[BLOC] Share {share.get('diff')} ≥ difficulté réseau {share.get('net_diff')} "
+                  f"({m['name']}, {'acceptée' if share.get('accepted') else 'refusée'} par la pool)")
+
+    def live_since(self, query: dict) -> tuple[int, dict]:
+        sc, err = self.scope(query)
+        if err:
+            return 400, {"error": err}
+        try:
+            seq = max(0, int(query.get("since") or 0))
+        except ValueError:
+            return 400, {"error": "Paramètre since invalide."}
+        now = time.time()
+        last, events = self.live.since(seq, set(sc["miners"]), now, logs=query.get("logs") == "1")
+        return 200, {"seq": last, "now": now, "events": events,
+                     "miners": {mid: self.live.public_state(mid) for mid in sc["miners"]}}
+
+    # ---------- stats de pool (télémétrie locale) ----------
+    def pool_stats(self, query: dict) -> tuple[int, dict]:
+        sc, err = self.scope(query)
+        if err:
+            return 400, {"error": err}
+        if not self.history:
+            return 503, {"error": "Historique indisponible."}
+        out = self.history.pool_stats(time.time(), sc["miners"], sc["pool_ids"], sc["unknown"])
+        nets = [self.live.public_state(m)["net_diff"] for m in sc["miners"]]
+        out["net_diff"] = max((n for n in nets if n), default=None)
+        out["source"] = "local"
+        return 200, out
+
+    def blocks_list(self, query: dict) -> tuple[int, dict]:
+        sc, err = self.scope(query)
+        if err:
+            return 400, {"error": err}
+        if not self.history:
+            return 503, {"error": "Historique indisponible."}
+        pools = {p["id"]: p for p in sc["pools"]}
+        rows = self.history.blocks(sc["miners"], sc["pool_ids"], sc["unknown"])
+        for r in rows:
+            reward = pools.get(r["pool_id"], {}).get("block_reward")
+            r["reward"] = reward if r["accepted"] else None
+        return 200, {"blocks": rows}
+
+    # ---------- cours (CoinPaprika, sur demande uniquement) ----------
+    def refresh_prices(self, now: float) -> None:
+        with self.lock:
+            on = bool((self.config.get("settings") or {}).get("prices_enabled"))
+            ids = sorted({p["price_id"] for p in self.config["pools"] if p.get("price_id")})
+        if not on or not ids or now - self.prices_at < PRICE_INTERVAL:
+            return
+        self.prices_at = now
+        for pid in ids:
+            try:
+                price = self.fetch_price(pid)
+            except (OSError, ValueError, KeyError, TypeError, InvalidOperation) as e:
+                self.prices[pid] = {"price": None, "error": f"cours indisponible ({e.__class__.__name__})", "at": now}
+                continue
+            self.prices[pid] = {"price": price, "error": None, "at": now}
+
+    def price_of(self, price_id: str | None) -> Decimal | None:
+        if not price_id or not (self.config.get("settings") or {}).get("prices_enabled"):
+            return None
+        p = (self.prices.get(price_id) or {}).get("price")
+        return p if isinstance(p, Decimal) else None
+
+    # ---------- rentabilité et espérance (SPEC § 18, montants en Decimal) ----------
+    def economics(self, query: dict) -> tuple[int, dict]:
+        sc, err = self.scope(query)
+        if err:
+            return 400, {"error": err}
+        period = query.get("period", "all")
+        if period not in ("24h", "7d", "30d", "all"):
+            return 400, {"error": "Période invalide (24h, 7d, 30d, all)."}
+        now = time.time()
+        first = self.history.first_ts() if self.history else None
+        start = now - PERIODS[period] if period != "all" else (first or now)
+        with self.lock:
+            pools = {p["id"]: dict(p) for p in self.config["pools"]}
+            raw_price = (self.config.get("settings") or {}).get("kwh_price")
+            prices_on = bool((self.config.get("settings") or {}).get("prices_enabled"))
+            miners = {m["id"]: dict(m) for m in self.config["miners"] if m["id"] in sc["miners"]}
+            live = {mid: (self.status.get(mid) or {}) for mid in miners}
+            used = {mid: self.pool_used(miners[mid], self.status.get(mid)) for mid in miners}
+        kwh_price = Decimal(raw_price) if raw_price is not None else None
+        rows = self.history.energy(start) if self.history else []
+        blocks = self.history.blocks(sc["miners"], sc["pool_ids"], sc["unknown"], start) if self.history else []
+
+        def in_scope(mid: str, pid: str | None) -> bool:
+            if mid not in miners:
+                return False
+            if sc["pool_ids"] is None:
+                return True
+            return (pid in sc["pool_ids"]) or (sc["unknown"] and pid not in pools)
+
+        def group(mid: str, pid: str | None) -> str:
+            return pools.get(pid, {}).get("coin", "?") if sc["kind"] == "miner" else mid
+        acc: dict[str, dict] = {}
+
+        def bucket(key: str) -> dict:
+            return acc.setdefault(key, {"wh": 0.0, "minutes": 0, "blocks": 0, "coins": {}, "pools": set()})
+
+        for mid, pid, wh, n in rows:
+            if in_scope(mid, pid):
+                b = bucket(group(mid, pid))
+                b["wh"] += wh
+                b["minutes"] += n
+                if pid in pools:
+                    b["pools"].add(pid)
+        for blk in blocks:
+            if not blk["accepted"]:
+                continue
+            b = bucket(group(blk["miner_id"], blk["pool_id"]))
+            b["blocks"] += 1
+            pool = pools.get(blk["pool_id"]) or {}
+            if pool.get("block_reward"):
+                coin = pool["coin"]
+                b["coins"][coin] = b["coins"].get(coin, Decimal(0)) + Decimal(pool["block_reward"])
+
+        # Espérance : pour chaque pool réellement utilisé, temps moyen par bloc = D × 2^32 / H.
+        expect: dict[str, dict] = {}
+        for mid in miners:
+            st = live[mid]
+            if not st.get("online") or not st.get("info"):
+                continue
+            pid = used[mid]
+            if not in_scope(mid, pid) or pid not in pools:
+                continue
+            e = expect.setdefault(pid, {"ghs": 0.0, "watts": 0.0, "net_diff": None, "members": []})
+            e["ghs"] += st["info"].get("hashrate_ghs") or 0
+            e["watts"] += st["info"].get("power_w") or 0
+            e["members"].append(mid)
+            nd = self.live.public_state(mid)["net_diff"]
+            if nd:
+                e["net_diff"] = max(e["net_diff"] or 0, nd)
+
+        def money(d: Decimal | None) -> str | None:
+            if d is None:
+                return None
+            q = (Decimal("0.01") if abs(d) >= 1 else Decimal("0.0001") if abs(d) >= Decimal("0.01")
+                 else Decimal("0.0000001"))
+            return format(d.quantize(q, rounding=ROUND_HALF_UP).normalize() if d else Decimal(0), "f")
+
+        def kwh(wh: float) -> Decimal:
+            return (Decimal(repr(round(wh, 3))) / 1000).quantize(Decimal("0.001"))
+
+        def expect_row(pid: str, e: dict) -> dict:
+            pool = pools[pid]
+            secs = e["net_diff"] * 2**32 / (e["ghs"] * 1e9) if e["net_diff"] and e["ghs"] else None
+            reward = Decimal(pool["block_reward"]) if pool.get("block_reward") else None
+            price = self.price_of(pool.get("price_id"))
+            per_day = None
+            if secs and reward:
+                raw = Decimal(repr(86400 / secs)) * reward
+                per_day = raw.quantize(Decimal("0.0001") if raw >= 1 else Decimal("0.00000001"))
+            return {"pool_id": pid, "pool": pool["name"], "coin": pool["coin"], "mode": pool["mode"],
+                    "net_diff": e["net_diff"], "hashrate_ghs": e["ghs"], "seconds_per_block": secs,
+                    "p24": 1 - math.exp(-86400 / secs) if secs else None,
+                    "p30": 1 - math.exp(-30 * 86400 / secs) if secs else None,
+                    "coins_per_day": format(per_day.normalize(), "f") if per_day is not None else None,
+                    "value_per_day": money(per_day * price) if per_day is not None and price is not None else None,
+                    "watts": e["watts"], "members": e["members"]}
+
+        exp_rows = sorted((expect_row(pid, e) for pid, e in expect.items()), key=lambda r: -r["hashrate_ghs"])
+
+        def finish(key: str, b: dict) -> dict:
+            e = kwh(b["wh"])
+            cost = e * kwh_price if kwh_price is not None else None
+            value = Decimal(0)
+            priced = True
+            coins_out = {}
+            for coin, amount in b["coins"].items():
+                coins_out[coin] = format(amount.normalize(), "f")
+                pid = next((p for p in b["pools"] if pools.get(p, {}).get("coin") == coin), None)
+                price = self.price_of(pools.get(pid, {}).get("price_id")) if pid else None
+                if price is None:
+                    priced = False
+                else:
+                    value += amount * price
+            gains = value if priced else None
+            return {"key": key, "blocks": b["blocks"], "coins": coins_out, "kwh": format(e, "f"),
+                    "cost": money(cost), "gains": money(gains),
+                    "result": money(gains - cost) if gains is not None and cost is not None else None,
+                    "minutes": b["minutes"]}
+
+        total = {"wh": 0.0, "minutes": 0, "blocks": 0, "coins": {}, "pools": set()}
+        for b in acc.values():
+            total["wh"] += b["wh"]
+            total["minutes"] = max(total["minutes"], b["minutes"])
+            total["blocks"] += b["blocks"]
+            total["pools"] |= b["pools"]
+            for c, v in b["coins"].items():
+                total["coins"][c] = total["coins"].get(c, Decimal(0)) + v
+        tot = finish("total", total)
+        watts = sum(r["watts"] for r in exp_rows)
+        day_cost = (kwh(watts * 24) * kwh_price) if kwh_price is not None else None
+        day_value = None
+        if exp_rows and all(r["value_per_day"] is not None for r in exp_rows):
+            day_value = sum((Decimal(r["value_per_day"]) for r in exp_rows), Decimal(0))
+        projection = (day_value or Decimal(0)) - day_cost if day_cost is not None else None
+        group_rows = []
+        for key, b in acc.items():
+            row = finish(key, b)
+            if sc["kind"] == "miner":
+                row["label"] = "?" if key == "?" else key
+                row["pools"] = sorted(pools[p]["name"] for p in b["pools"])
+                row["expect"] = next((r for r in exp_rows if r["coin"] == key), None)
+                cp = next((pools[p].get("price_id") for p in b["pools"] if pools[p].get("price_id")), None)
+            else:
+                row["label"] = miners.get(key, {}).get("name", key)
+                row["pools"] = sorted(pools[p]["name"] for p in b["pools"])
+                row["expect"] = next((r for r in exp_rows if key in r["members"]), None)
+                cp = pools.get(used.get(key), {}).get("price_id")
+            price = self.price_of(cp)
+            row["price"] = format(price.normalize(), "f") if price is not None else None
+            row["price_error"] = (None if price is not None else "cours désactivé" if not prices_on
+                                  else "pas d'id de cours" if not cp else (self.prices.get(cp) or {}).get("error")
+                                  or "en attente")
+            group_rows.append(row)
+        return 200, {"period": period, "since": start, "kwh_price": raw_price, "prices_enabled": prices_on,
+                     "total": tot, "expect": exp_rows, "watts": watts,
+                     "day_cost": money(day_cost), "day_value": money(day_value), "projection_day": money(projection),
+                     "rows": sorted(group_rows, key=lambda r: r["label"])}
+
+    # ---------- réglages et consommation électrique ----------
+    def update_settings(self, data: Any) -> tuple[int, dict]:
+        if isinstance(data, dict):
+            with self.lock:
+                data = {**(self.config.get("settings") or {}), **data}   # un champ absent garde sa valeur
+        settings, err = validate_settings(data)
+        if err:
+            return 400, {"error": err}
+        with self.lock:
+            if settings.get("prices_enabled") != (self.config.get("settings") or {}).get("prices_enabled"):
+                self.prices_at = 0.0
+            self.config["settings"] = settings
+            self._save()
+        return 200, {"settings": settings}
+
+    @staticmethod
+    def _money(kwh: Decimal, price: Decimal | None) -> str | None:
+        if price is None:
+            return None
+        return format((kwh * price).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP), "f")
+
+    def energy(self, query: dict) -> tuple[int, dict]:
+        """Consommation par mineur, par pool, par asset et totale (SPEC § 18) : énergie mesurée
+        sur la période (historique), puissance actuelle et coût projeté sur 24 h. Montants en Decimal."""
+        period = query.get("period", "24h")
+        if period not in ENERGY_PERIODS:
+            return 400, {"error": "Période invalide (24h, 7d, 30d, 1y)."}
+        now = time.time()
+        rows = self.history.energy(now - PERIODS[period]) if self.history else []
+        with self.lock:
+            miners = [dict(m) for m in self.config["miners"]]
+            pools = {p["id"]: p["coin"] for p in self.config["pools"]}
+            raw_price = (self.config.get("settings") or {}).get("kwh_price")
+            watts = {}
+            for m in miners:
+                st = self.status.get(m["id"]) or {}
+                info = st.get("info") or {}
+                watts[m["id"]] = info.get("power_w") if st.get("online") else None
+        price = Decimal(raw_price) if raw_price is not None else None
+        kwh = lambda wh: (Decimal(repr(round(wh, 3))) / 1000).quantize(Decimal("0.001"))  # noqa: E731
+
+        def entry(wh: float, minutes: int) -> dict:
+            e = kwh(wh)
+            return {"kwh": format(e, "f"), "cost": self._money(e, price), "minutes": minutes}
+
+        per_miner: dict[str, list] = {m["id"]: [0.0, 0] for m in miners}
+        per_pool: dict[str, list] = {}
+        per_coin: dict[str, list] = {}
+        total = [0.0, 0]
+        for mid, pool, wh, n in rows:
+            if mid not in per_miner:
+                continue         # mineur retiré : hors du total affiché
+            key = pool if pool in pools else "inconnu"
+            coin = pools.get(pool, "?")
+            for bucket in (per_miner[mid], per_pool.setdefault(key, [0.0, 0]),
+                           per_coin.setdefault(coin, [0.0, 0]), total):
+                bucket[0] += wh
+                bucket[1] += n
+        now_w = sum(w for w in watts.values() if w)
+        day_kwh = lambda w: kwh((w or 0) * 24)  # noqa: E731
+        return 200, {
+            "period": period, "kwh_price": raw_price, "now": now,
+            "total": {**entry(*total), "watts": round(now_w, 1),
+                      "day_kwh": format(day_kwh(now_w), "f"), "day_cost": self._money(day_kwh(now_w), price),
+                      "month_kwh": format(day_kwh(now_w) * 30, "f"),
+                      "month_cost": self._money(day_kwh(now_w) * 30, price)},
+            "miners": {mid: {**entry(*v), "watts": watts.get(mid),
+                             "day_cost": self._money(day_kwh(watts.get(mid)), price) if watts.get(mid) else None}
+                       for mid, v in per_miner.items()},
+            "pools": {k: entry(*v) for k, v in per_pool.items()},
+            "coins": {k: entry(*v) for k, v in per_coin.items()},
+        }
 
     def delete_miner(self, mid: str, purge_history: bool = False) -> tuple[int, dict]:
         with self.lock:
@@ -938,6 +1805,12 @@ class Cockpit:
             except Exception as e:  # une erreur imprévue ne doit pas arrêter le suivi
                 print(f"[SUIVI] Erreur : {e}", file=sys.stderr)
             now = time.time()
+            try:
+                self.ensure_live()
+                threading.Thread(target=self.refresh_prices, args=(now,), daemon=True).start() \
+                    if now - self.prices_at >= PRICE_INTERVAL else None
+            except Exception as e:  # noqa: BLE001
+                print(f"[DIRECT] Erreur : {e}", file=sys.stderr)
             if self.history and now - self.last_maintenance > MAINTENANCE_INTERVAL:
                 self.last_maintenance = now
                 try:
@@ -964,8 +1837,9 @@ class Cockpit:
                        "switch": self._public_switch(self.switches.get(m["id"]))}
                       for m in self.config["miners"]]
             pools = [dict(p) for p in self.config["pools"]]
+            settings = dict(self.config.get("settings") or {"kwh_price": None, "prices_enabled": False})
         return {"version": __version__, "poll_interval": POLL_INTERVAL, "miners": miners, "pools": pools,
-                "can_shutdown": self.allow_shutdown, "now": time.time()}
+                "settings": settings, "can_shutdown": self.allow_shutdown, "now": time.time()}
 
 
 # ======================== SERVEUR HTTP ========================
@@ -1086,6 +1960,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 query = dict(urllib.parse.parse_qsl(self.path.split("?", 1)[1] if "?" in self.path else ""))
                 status, out = self.cockpit.history_series(query)
                 return self._json(status, out)
+            query = dict(urllib.parse.parse_qsl(self.path.split("?", 1)[1] if "?" in self.path else ""))
+            route = {"/api/energy": self.cockpit.energy, "/api/live": self.cockpit.live_since,
+                     "/api/poolstats": self.cockpit.pool_stats, "/api/economics": self.cockpit.economics,
+                     "/api/blocks": self.cockpit.blocks_list}.get(path)
+            if route:
+                status, out = route(query)
+                return self._json(status, out)
         self._error(404, "Introuvable.")
 
     do_HEAD = do_GET
@@ -1122,6 +2003,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             status, out = c.update_pool(pm.group(1), data)
         elif method == "DELETE" and pm:
             status, out = c.delete_pool(pm.group(1))
+        elif method == "PUT" and path == "/api/settings":
+            status, out = c.update_settings(data)
         elif method == "POST" and path == "/api/shutdown":
             if not c.allow_shutdown:
                 status, out = 403, {"error": "Arrêt depuis la page désactivé (Docker : arrêtez le conteneur)."}

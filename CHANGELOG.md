@@ -2,6 +2,36 @@
 
 Format : [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), versions [SemVer](https://semver.org/lang/fr/).
 
+## [0.6.0] — Page du cockpit d'origine : direct, visualiseur, pool, rentabilité, blocs
+
+### Ajouté
+- **Flux en direct de chaque mineur** : le cockpit lit le flux de logs AxeOS (`ws://mineur/api/ws`, comme l'interface AxeOS ; client WebSocket de la bibliothèque standard) et en tire les résolutions ASIC, les shares envoyées, les réponses de la pool (latence, motif de rejet), le job `mining.notify`, la difficulté réseau et le vardiff. Reconnexion automatique (5 s → 60 s).
+- Onglet d'un mineur, mise en page du cockpit d'origine, dans l'ordre : bandeau (nom, 🏆 **best ever**, best session, pool, worker, secours, état du flux, **⚙ Configurer**, Pause) ; les quatre cartes (compteurs clés : shares et taux, best diff session, **latence stratum**, **cible vardiff**) ; bandeau `mining.notify` ; **visualiseur des résolutions ASIC** (barres qui montent à chaque résolution, 90 s, échelle log, seuil vardiff, survol détaillé, toast « share envoyée ») avec ses compteurs et les tableaux « Dernières diffs faites » / « Shares envoyées à la pool » ; bloc du pool (meilleure share 24 h, difficulté réseau, best ever, hashrate 1 h / 24 h, dernière share, meilleure share par heure, rejets par motif) ; **Rentabilité & espérance** (gains, coût électrique, résultat, espérance de bloc, projection par jour ; détail en accordéon) ; **Blocs trouvés** ; **console des logs** (filtres Tous / Shares / Stratum / Power) ; historique en bas.
+- **Configuration en fenêtre** (bouton ⚙ du bandeau) : pools actuels, changement de pool, accès à la fiche du mineur.
+- **Menu du clic droit** : basculer sur un pool, configurer, copier la config stratum, rafraîchir, remettre les résolutions à zéro, vider la console, pause. Maj + clic droit : menu du navigateur.
+- **Cumul** : sous-onglets Σ Parc / par asset / par pool, chacun avec la même page additionnée (une couleur par mineur dans le visualiseur, un anneau de température par mineur, latence moyenne, vardiff).
+- Vue d'ensemble : **historique global du parc** (hashrate et puissance cumulés, 1 h à 1 an).
+- Fiche de pool : récompense d'un bloc et identifiant de cours CoinPaprika (facultatifs). Réglage « Cours en ligne », **désactivé par défaut** : aucun appel internet sans accord.
+- API : `/api/live`, `/api/poolstats`, `/api/economics`, `/api/blocks` (portée `miner=`, `pool=`, `coin=` ou `all=1`). Shares, records et blocs enregistrés dans la base SQLite.
+
+### Modifié
+- Montants en `Decimal` arrondis lisiblement (0,01 € au-delà de 1 €, 0,0001 € au-delà de 1 centime).
+
+## [0.5.0] — Cockpit d'origine, cumul et consommation électrique
+
+### Ajouté
+- Onglet **Cumul** : puissance et données additionnées pour tout le parc, **par asset** (plusieurs pools d'un même coin s'additionnent) et **par pool** réellement utilisé. Par cumul : mineurs en ligne, hashrate, puissance, efficacité, shares, meilleure share, énergie et coût sur 24 h, 7 j ou 30 j, part du hashrate du parc, courbe du hashrate cumulé (et de la puissance pour tout le parc).
+- Vue d'ensemble : panneau **Consommation électrique** — puissance totale, énergie et coût sur 24 h, projection par jour et sur 30 jours, puis une ligne par mineur (puissance, part du total, efficacité, énergie, coût).
+- Paramétrage : **prix du kWh** (€), enregistré dans `config.json`, en `Decimal` (SPEC § 18). Vide : énergie seule, sans coût.
+- API : `GET /api/energy?period=24h|7d|30d|1y`, `PUT /api/settings`, `GET /api/history?coin=…` et `?all=1`.
+
+### Modifié
+- Mise en page du cockpit d'origine : en-tête en carte (onglets dedans, résumé du parc en chasse fixe), et dans l'onglet d'un mineur quatre cartes d'instruments — hashrate temps réel, températures matériel (légende < 62 / 62–68 / > 68 °C), énergie et refroidissement (tension, courant, ventilateur), compteurs clés (shares et taux de succès, meilleure share et record, tension cœur, puces ASIC). Libellés en capitales, page plus large (1 480 px).
+- Vue d'ensemble : chaque groupe de pool garde un bandeau court (en ligne, hashrate, puissance) ; le détail du cumul et sa courbe passent dans l'onglet Cumul (D-035).
+- Les cumuls (parc, asset, pool) ne comptent que les mineurs encore déclarés.
+- Courbes : voile sous la première courbe ; un axe constant à 0 n'affiche plus « -0 ».
+- Téléphone : plus de débordement horizontal dans l'onglet Pools.
+
 ## [0.4.1] — Design cockpit
 
 ### Modifié

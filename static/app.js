@@ -3,8 +3,11 @@
 
 import { lineChart } from './charts.js';
 import { gauge, ring, bar, fan, num } from './live.js';
+import {
+  $, h, fill, nf0, nf1, nf2, api, announce, fmtHashrate, fmtAgo, fmtDiff,
+} from './util.js';
+import { DetailPage, installContextMenu, textColor } from './detail.js';
 
-const TOKEN = document.querySelector('meta[name="cockpit-token"]').content;
 const REFRESH_MS = 5000;
 const THEMES = ['dark', 'light'];
 const THEME_LABELS = { light: 'clair', dark: 'cockpit' };
@@ -17,10 +20,6 @@ const MODE_HELP = {
     + 'Gains petits mais réguliers ; vérifiez le seuil de paiement et les frais du pool.',
 };
 
-const $ = (id) => document.getElementById(id);
-const nf2 = new Intl.NumberFormat('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const nf0 = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 0 });
-const nf1 = new Intl.NumberFormat('fr-FR', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 const PERIOD_LABELS = { '1h': '1 heure', '24h': '24 heures', '7d': '7 jours', '30d': '30 jours', '1y': '1 an' };
 
 const state = {
@@ -31,55 +30,16 @@ const state = {
   lastTest: null,
   firstLoad: true,
   period: '24h',
+  cumulPeriod: '24h',
+  cumulKey: 'all',
+  globalPeriod: '24h',
+  settingsDirty: false,
 };
 
 // ---------- utilitaires ----------
-function h(tag, attrs = {}, ...children) {
-  const node = document.createElement(tag);
-  for (const [k, v] of Object.entries(attrs)) {
-    if (v === null || v === undefined || v === false) continue;
-    if (k === 'class') node.className = v;
-    else if (k.startsWith('on')) node.addEventListener(k.slice(2), v);
-    else node.setAttribute(k, v === true ? '' : v);
-  }
-  for (const c of children.flat()) {
-    if (c === null || c === undefined || c === false) continue;
-    node.append(c instanceof Node ? c : document.createTextNode(String(c)));
-  }
-  return node;
-}
-
-// replaceChildren transforme null en texte « null » : on filtre d'abord.
-function fill(el, ...kids) {
-  el.replaceChildren(...kids.flat().filter((k) => k !== null && k !== undefined && k !== false));
-}
-
-function announce(msg) {
-  const live = $('live');
-  live.textContent = '';
-  setTimeout(() => { live.textContent = msg; }, 30);
-}
-
 function showError(id, msg) {
   $(id).textContent = msg || '';
   $(id).classList.toggle('hidden', !msg);
-}
-
-async function api(path, { method = 'GET', body } = {}) {
-  const opts = { method, headers: { 'X-Cockpit-Token': TOKEN }, cache: 'no-store' };
-  if (body !== undefined) {
-    opts.headers['Content-Type'] = 'application/json';
-    opts.body = JSON.stringify(body);
-  }
-  const res = await fetch(path, opts);
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `Erreur HTTP ${res.status}`);
-  return data;
-}
-
-function fmtHashrate(ghs) {
-  if (ghs === null || ghs === undefined) return '—';
-  return ghs >= 1000 ? `${nf2.format(ghs / 1000)} TH/s` : `${nf0.format(ghs)} GH/s`;
 }
 
 function fmtUptime(s) {
@@ -88,20 +48,6 @@ function fmtUptime(s) {
   const hh = Math.floor((s % 86400) / 3600);
   const mm = Math.floor((s % 3600) / 60);
   return d > 0 ? `${d} j ${hh} h` : `${hh} h ${String(mm).padStart(2, '0')}`;
-}
-
-function fmtAgo(ts, now) {
-  if (!ts) return 'jamais';
-  const s = Math.max(0, Math.round(now - ts));
-  if (s < 60) return `il y a ${s} s`;
-  if (s < 3600) return `il y a ${Math.round(s / 60)} min`;
-  return `il y a ${Math.round(s / 3600)} h`;
-}
-
-function fmtDiff(d) {
-  if (!Number.isFinite(d) || d <= 0) return '—';
-  for (const [v, u] of [[1e15, 'P'], [1e12, 'T'], [1e9, 'G'], [1e6, 'M'], [1e3, 'k']]) if (d >= v) return `${nf2.format(d / v)} ${u}`;
-  return nf0.format(d);
 }
 
 function fmtMinutes(sec) {
@@ -170,11 +116,13 @@ $('theme-toggle').addEventListener('click', () => {
 // Vue d'ensemble, un onglet par mineur, Pools, Paramétrage. Les onglets des mineurs
 // partagent le panneau #panel-miner, rempli selon le mineur choisi.
 let tabsKey = null;
+const PANELS = ['panel-overview', 'panel-cumul', 'panel-miner', 'panel-pools', 'panel-setup'];
 
 function tabDefs() {
   const miners = state.data ? state.data.miners : [];
   return [
     { id: 'tab-overview', label: 'Vue d\'ensemble', panel: 'panel-overview' },
+    { id: 'tab-cumul', label: 'Cumul', panel: 'panel-cumul' },
     ...miners.map((m) => ({ id: `tab-m-${m.id}`, label: m.name, panel: 'panel-miner', miner: m.id })),
     { id: 'tab-pools', label: 'Pools', panel: 'panel-pools' },
     { id: 'tab-setup', label: 'Paramétrage', panel: 'panel-setup' },
@@ -204,7 +152,9 @@ function selectTab(id, focus = false) {
     t.tabIndex = on ? 0 : -1;
     if (on && focus) t.focus();
   }
-  for (const p of ['panel-overview', 'panel-miner', 'panel-pools', 'panel-setup']) $(p).hidden = p !== current.panel;
+  for (const p of PANELS) $(p).hidden = p !== current.panel;
+  if (current.id === 'tab-cumul') renderCumul(true);
+  if (current.id === 'tab-overview') renderGlobalHist();
   if (current.miner) {
     $('panel-miner').setAttribute('aria-labelledby', current.id);
     renderMinerPanel(true);
@@ -268,9 +218,23 @@ function currentLines(m) {
 
 // ---------- carte vivante d'un mineur (Vue d'ensemble et en-tête de son onglet) ----------
 // Créée une fois par mineur, puis mise à jour sur place : aiguille, anneaux et chiffres glissent.
+// En grand (onglet du mineur) : les quatre cartes du cockpit d'origine — hashrate, températures,
+// énergie et refroidissement, compteurs clés. En petit (Vue d'ensemble) : les trois premières.
 let clockOffset = 0;   // écart entre l'horloge du serveur et celle du navigateur
+const SAFE_TEMP = 68;  // °C : au-delà, l'anneau passe au rouge
 
 const hrFmt = (ghs, scale = ghs) => (scale >= 1000 ? [nf2.format(ghs / 1000), 'TH/s'] : [nf0.format(ghs), 'GH/s']);
+
+function kcard(big, cls, label, right, ...body) {
+  return h('section', { class: `kcard ${cls}` },
+    h('div', { class: 'card-head' }, h(big ? 'h3' : 'p', { class: 'card-label' }, label), right),
+    ...body);
+}
+
+function tile(label, value, sub) {
+  return h('div', { class: 'tile' }, h('span', { class: 'tile-label' }, label), h('span', { class: 'tile-value mono' }, value),
+    sub ? h('span', { class: 'tile-sub mono' }, sub) : null);
+}
 
 function liveCard(m, big = false) {
   const g = gauge(hrFmt);
@@ -280,26 +244,49 @@ function liveCard(m, big = false) {
   const eff = h('span', { class: 'badge badge-glow mono' }, '— J/TH');
   const acc = num((v) => nf0.format(v));
   const rej = num((v) => nf0.format(v));
-  const best = h('span', { class: 'mono' }, '—');
-  const uptime = h('span', { class: 'mono' }, '—');
-  const freq = h('span', { class: 'mono' }, '—');
+  const n = {
+    best: h('span', {}, '—'), record: h('span', {}, ''), uptime: h('span', { class: 'mono' }, '—'),
+    freq: h('span', { class: 'mono' }, '— MHz'), avg: h('strong', { class: 'mono' }, '—'),
+    success: h('span', {}, ''), core: h('span', {}, '—'), asics: h('span', {}, '—'), asicSub: h('span', {}, ''),
+    vin: h('span', {}, '—'), iin: h('span', {}, '—'), maxw: h('span', { class: 'mono head-note' }, ''),
+    lat: h('span', { class: 'cyan' }, '—'), vd: h('span', {}, '—'), rejPct: h('span', {}, ''),
+  };
   const age = h('span', { class: 'age mono' }, '');
   const pill = h('span', { class: 'pill pill-wait' }, 'En attente');
-  const meta = h('p', { class: 'muted card-meta' });
+  const meta = h('p', { class: 'muted card-meta mono' });
   const title = h(big ? 'h2' : 'h3', { id: `${big ? 'head' : 'card'}-${m.id}` });
   const pools = h('dl', { class: 'pool-lines' });
   const extra = h('div', { class: 'card-extra' });
-  const stat = (label, value) => h('div', { class: 'stat' }, h('span', { class: 'stat-label' }, label), value);
-  const root = h('article', { class: `panel card live${big ? ' big' : ''}`, 'aria-labelledby': title.id },
-    h('div', { class: 'card-head' }, h('div', {}, title, meta), h('div', { class: 'head-right' }, age, pill)),
-    h('div', { class: 'instruments' },
-      h('div', { class: 'instrument gauge-box' }, g.el, eff),
-      h('div', { class: 'instrument rings' }, rings.map((r) => r.el))),
-    h('div', { class: 'energy' }, power.el, fn.el),
-    h('div', { class: 'stats' },
-      stat('Shares OK / rej.', h('span', {}, acc.el, ' / ', h('span', { class: 'rej' }, rej.el))),
-      stat('Meilleure share', best), stat('Allumé depuis', uptime), stat('Fréquence', freq)),
-    pools, extra);
+  const legend = h('div', { class: 'card-foot legend' },
+    h('span', { class: 'lg-ok' }, '● < 62 °C'), h('span', { class: 'lg-warm' }, '● 62–68 °C'), h('span', { class: 'lg-hot' }, `● > ${SAFE_TEMP} °C`));
+
+  const kHash = kcard(big, 'k-hash', 'Hashrate temps réel', eff, g.el,
+    h('div', { class: 'card-foot' }, h('span', {}, 'Moyenne : ', n.avg), n.freq));
+  const kTemp = kcard(big, 'k-temp', 'Températures matériel',
+    h('span', { class: 'head-note' }, 'Max sûr : ', h('strong', {}, `${SAFE_TEMP} °C`)),
+    h('div', { class: 'rings' }, rings.map((r) => r.el)), legend);
+  const kEnergy = kcard(big, 'k-energy', big ? 'Énergie & refroidissement' : 'Énergie', n.maxw,
+    power.el,
+    big ? h('div', { class: 'tiles two' }, tile('Tension entrée', n.vin), tile('Courant', n.iin)) : null,
+    h('div', { class: 'fan-row' }, h('span', { class: 'muted' }, 'Ventilateur'), fn.el));
+  const kCount = big
+    ? kcard(big, 'k-count', 'Compteurs clés', h('span', { class: 'head-note mono uptime' }, n.uptime),
+      h('div', { class: 'tiles two' },
+        tile('Shares OK / Rej.', h('span', {}, acc.el, ' / ', h('span', { class: 'rej' }, rej.el)), h('span', {}, n.success, h('br'), n.rejPct)),
+        tile('Best Diff Session', h('span', { class: 'amber' }, n.best), 'Depuis démarrage'),
+        tile('Latence Stratum', n.lat, 'submit → réponse'),
+        tile('Cible Vardiff', n.vd, 'Fixée par la pool')))
+    : null;
+  const stats = big ? null : h('div', { class: 'stats' },
+    tile('Shares OK / rej.', h('span', {}, acc.el, ' / ', h('span', { class: 'rej' }, rej.el))),
+    tile('Meilleure share', n.best), tile('Allumé depuis', n.uptime));
+
+  // En grand, le bandeau du mineur porte le nom : la carte ne garde que ses instruments.
+  const root = h('article', { class: `panel card live${big ? ' big' : ''}`, 'aria-labelledby': big ? null : title.id,
+    'aria-label': big ? 'Instruments du mineur' : null },
+    big ? null : h('div', { class: 'card-head' }, h('div', {}, title, meta), h('div', { class: 'head-right' }, age, pill)),
+    h('div', { class: big ? 'grid-4' : 'grid-3' }, kHash, kTemp, kEnergy, kCount),
+    stats, pools, extra);
   let checkedAt = null;
 
   return {
@@ -309,7 +296,7 @@ function liveCard(m, big = false) {
       const info = st && st.info;
       const online = Boolean(st && st.online);
       fill(title, big ? miner.name : h('button', { class: 'linklike', type: 'button', onclick: () => selectTab(`tab-m-${miner.id}`, true) }, miner.name));
-      meta.textContent = [miner.host, big ? `worker ${miner.worker}` : null,
+      meta.textContent = [miner.host, `worker ${miner.worker}`,
         info && [info.model, info.asic_model].filter(Boolean).join(' · '), big && info && info.version && `firmware ${info.version}`]
         .filter(Boolean).join(' — ');
       pill.className = `pill ${!st ? 'pill-wait' : online ? 'pill-ok live-dot' : 'pill-off'}`;
@@ -319,21 +306,36 @@ function liveCard(m, big = false) {
       const hr = online && info ? info.hashrate_ghs : null;
       g.set(hr, info ? info.avg_hashrate_ghs : null);
       eff.textContent = hr && info.power_w ? `${nf1.format(info.power_w / (hr / 1000))} J/TH` : '— J/TH';
+      n.avg.textContent = info && info.avg_hashrate_ghs ? fmtHashrate(info.avg_hashrate_ghs) : '—';
+      n.freq.textContent = info && info.freq_mhz ? `${nf0.format(info.freq_mhz)} MHz` : '— MHz';
       rings[0].set(online && info ? info.temp_c : null);
       rings[1].set(online && info && info.temp2_c ? info.temp2_c : null);
       rings[2].set(online && info ? info.vr_temp_c : null);
       rings[0].el.hidden = false;
       power.set(online && info ? info.power_w : null, info ? info.max_power_w : null);
+      n.maxw.textContent = info && info.max_power_w ? `Alim ${nf0.format(info.max_power_w)} W` : '';
+      n.vin.textContent = info && info.vin_v ? `${nf2.format(info.vin_v)} V` : '—';
+      n.iin.textContent = info && info.iin_a ? `${nf2.format(info.iin_a)} A` : '—';
       fn.set(info ? info.fan_pct : null, info ? info.fan_rpm : null, online);
       acc.set(info ? info.shares_accepted : null);
       rej.set(info ? info.shares_rejected : null);
-      best.textContent = info ? fmtDiff(info.best_session_diff) : '—';
-      uptime.textContent = info ? fmtUptime(info.uptime_s) : '—';
-      freq.textContent = info && info.freq_mhz ? `${nf0.format(info.freq_mhz)} MHz` : '—';
+      const tot = info ? (info.shares_accepted || 0) + (info.shares_rejected || 0) : 0;
+      n.success.textContent = tot ? `${nf2.format(((info.shares_accepted || 0) / tot) * 100)} % succès` : '';
+      n.rejPct.textContent = tot ? `${nf2.format(((info.shares_rejected || 0) / tot) * 100)} % rejet` : '';
+      n.best.textContent = info ? fmtDiff(info.best_session_diff) : '—';
+      n.record.textContent = info && info.best_diff ? `record ${fmtDiff(info.best_diff)}` : '';
+      n.uptime.textContent = info ? fmtUptime(info.uptime_s) : '—';
+      n.core.textContent = info && info.core_mv ? `${nf0.format(info.core_mv)} mV` : '—';
+      n.asics.textContent = info && info.asic_count ? `${info.asic_count} ×` : '—';
+      n.asicSub.textContent = info && info.asic_model ? info.asic_model : '';
       if (!big) fill(pools, info ? currentLines(miner) : []);   // en grand, le bloc « Pools actuels » s'en charge
       fill(extra, switchLine(miner.switch),
         st && !online ? h('p', { class: 'error' }, `${st.error} — dernière réponse : ${fmtAgo(st.last_ok_at, Date.now() / 1000 - clockOffset)}.`) : null);
       this.tick();
+    },
+    setLive(ls) {
+      n.lat.textContent = ls && ls.latency_ms ? `${nf0.format(ls.latency_ms)} ms` : '—';
+      n.vd.textContent = ls && ls.vardiff ? nf0.format(ls.vardiff) : '—';
     },
     tick() {
       age.textContent = checkedAt ? `lu il y a ${Math.max(0, Math.round(Date.now() / 1000 - clockOffset - checkedAt))} s` : '';
@@ -360,9 +362,8 @@ function switchLine(sw) {
   return h('p', { class: 'switch ko' }, `Bascule vers « ${sw.primary_name} » non confirmée après 2 minutes : vérifiez dans l'interface AxeOS du mineur.`);
 }
 
-// Vue d'ensemble regroupée par pool réellement utilisé, avec cumul (SPEC § 15, axeos D-028).
-const groupCharts = new Map();   // clé du groupe -> { node, at }
-
+// ---------- cumuls ----------
+// Regroupement par pool réellement utilisé (axeos D-028) ; un mineur hors ligne compte pour 0.
 function groupsOf(miners) {
   const map = new Map();
   for (const p of pools()) map.set(p.id, { key: p.id, pool: p, miners: [] });
@@ -371,9 +372,22 @@ function groupsOf(miners) {
   return [...map.values()].filter((g) => g.miners.length);
 }
 
-function groupTotals(g) {
-  const t = { online: 0, ghs: 0, watts: 0, acc: 0, rej: 0, best: 0 };
-  for (const m of g.miners) {
+// Regroupement par asset : plusieurs pools d'un même coin s'additionnent (D-035).
+function coinsOf(miners) {
+  const map = new Map();
+  for (const g of groupsOf(miners)) {
+    const coin = g.pool ? g.pool.coin : '?';
+    if (!map.has(coin)) map.set(coin, { key: coin, coin, groups: [], miners: [] });
+    const c = map.get(coin);
+    c.groups.push(g);
+    c.miners.push(...g.miners);
+  }
+  return [...map.values()];
+}
+
+function totalsOf(miners) {
+  const t = { online: 0, count: miners.length, ghs: 0, watts: 0, acc: 0, rej: 0, best: 0 };
+  for (const m of miners) {
     const st = m.status;
     if (!st || !st.online || !st.info) continue;
     const i = st.info;
@@ -387,85 +401,339 @@ function groupTotals(g) {
   return t;
 }
 
-function groupChart(g) {
-  let entry = groupCharts.get(g.key);
-  if (!entry) {
-    entry = { node: h('div', { class: 'group-chart' }), at: 0 };
-    groupCharts.set(g.key, entry);
-  }
-  if (Date.now() - entry.at > 60000) {
-    entry.at = Date.now();
-    getHistory(`pool=${g.key}&period=24h`).then((hist) => {
-      const pts = hist.points;
-      fill(entry.node, lineChart({
-        title: 'Hashrate cumulé sur 24 h', unit: 'TH/s', times: pts.map((p) => p.t), range: [hist.start, hist.end],
-        series: [{ label: 'Hashrate', values: pts.map((p) => (p.hashrate === null ? null : p.hashrate / 1000)) }],
-        fmt: (v) => nf2.format(v), zero: true, gap: hist.bucket * 3, width: 1100, height: 170,
-      }));
-    }).catch(() => { entry.at = 0; });
-  }
-  return entry.node;
+// Couleur d'accent d'un groupe selon l'asset, comme les thèmes de pool du cockpit d'origine.
+function coinColor(coin) {
+  return ({ BTC: 'var(--amber)', BCH: 'var(--emerald)', DGB: 'var(--cyan)' })[coin] || 'var(--purple)';
 }
 
-const groupHeads = new Map();   // pool -> en-tête vivant du groupe
+const fmtMoney = (s) => (s === null || s === undefined ? '—' : `${s.replace('.', ',')} €`);
+const fmtKwh = (s) => (s === null || s === undefined ? '—' : `${s.replace('.', ',')} kWh`);
+const fmtW = (w) => (Number.isFinite(w) ? `${nf1.format(w)} W` : '—');
+const fmtEff = (w, ghs) => (w && ghs ? `${nf1.format(w / (ghs / 1000))} J/TH` : '—');
+
+// ---------- consommation électrique (Vue d'ensemble) ----------
+const energy = { data: {}, at: {} };
+
+async function loadEnergy(period, maxAge = 30000) {
+  if (energy.data[period] && Date.now() - (energy.at[period] || 0) < maxAge) return energy.data[period];
+  try {
+    energy.data[period] = await api(`/api/energy?period=${period}`);
+    energy.at[period] = Date.now();
+  } catch {
+    energy.at[period] = Date.now() - maxAge + 5000;   // nouvel essai dans 5 s
+  }
+  return energy.data[period] || null;
+}
+
+let energyKpis = null;
+const energyRows = new Map();
+
+function renderEnergy() {
+  const { miners } = state.data;
+  $('energy').classList.toggle('hidden', !miners.length);
+  if (!miners.length) return;
+  const e = energy.data['24h'];
+  const t = totalsOf(miners);
+  const price = state.data.settings && state.data.settings.kwh_price;
+  fill($('energy-price'), price
+    ? [h('span', {}, 'Prix : '), h('strong', { class: 'mono' }, `${price.replace('.', ',')} €/kWh`)]
+    : [h('span', {}, 'Prix du kWh non renseigné · '), h('button', { class: 'linklike', type: 'button', onclick: () => selectTab('tab-setup', true) }, 'le régler')]);
+  if (!energyKpis) {
+    energyKpis = {
+      watts: num((v) => `${nf1.format(v)} W`), now: h('span', {}, ''),
+      kwh: h('span', {}, '—'), cost: h('span', {}, '—'), day: h('span', {}, '—'), daySub: h('span', {}, ''),
+      month: h('span', {}, '—'), monthSub: h('span', {}, ''),
+    };
+    const k = energyKpis;
+    fill($('energy-kpis'),
+      tile('Puissance totale', k.watts.el, k.now),
+      tile('Énergie 24 h', k.kwh),
+      tile('Coût 24 h', k.cost),
+      tile('Projection / jour', k.day, k.daySub),
+      tile('Projection / 30 j', k.month, k.monthSub));
+    $('energy-kpis').children[0].classList.add('hot');
+  }
+  const k = energyKpis;
+  k.watts.set(t.watts);
+  k.now.textContent = `${t.online} / ${t.count} mineur${t.count > 1 ? 's' : ''} en ligne`;
+  k.kwh.textContent = e ? fmtKwh(e.total.kwh) : '—';
+  k.cost.textContent = e ? fmtMoney(e.total.cost) : '—';
+  k.day.textContent = e ? (e.total.day_cost ? fmtMoney(e.total.day_cost) : fmtKwh(e.total.day_kwh)) : '—';
+  k.daySub.textContent = e && e.total.day_cost ? fmtKwh(e.total.day_kwh) : '';
+  k.month.textContent = e ? (e.total.month_cost ? fmtMoney(e.total.month_cost) : fmtKwh(e.total.month_kwh)) : '—';
+  k.monthSub.textContent = e && e.total.month_cost ? fmtKwh(e.total.month_kwh) : '';
+
+  const body = $('energy-table').tBodies[0];
+  for (const id of [...energyRows.keys()]) if (!miners.some((m) => m.id === id)) energyRows.delete(id);
+  const rows = miners.map((m) => {
+    let r = energyRows.get(m.id);
+    if (!r) {
+      r = { name: h('th', { scope: 'row' }), w: h('td', { class: 'mono' }), share: h('td'), eff: h('td', { class: 'mono' }),
+        kwh: h('td', { class: 'mono' }), cost: h('td', { class: 'mono' }), day: h('td', { class: 'mono' }),
+        meter: h('span', { class: 'meter-fill' }), pct: h('span', { class: 'mono' }), key: null };
+      r.share.append(h('span', { class: 'meter', 'aria-hidden': 'true' }, r.meter), r.pct);
+      r.tr = h('tr', {}, r.name, r.w, r.share, r.eff, r.kwh, r.cost, r.day);
+      energyRows.set(m.id, r);
+    }
+    const st = m.status;
+    const online = Boolean(st && st.online && st.info);
+    const w = online ? st.info.power_w : null;
+    const key = `${m.name}|${online}`;
+    if (key !== r.key) {
+      r.key = key;
+      fill(r.name, h('span', { class: `dot ${online ? 'dot-ok' : 'dot-off'}`, 'aria-hidden': 'true' }),
+        h('button', { class: 'linklike', type: 'button', onclick: () => selectTab(`tab-m-${m.id}`, true) }, m.name),
+        online ? null : h('span', { class: 'sr-only' }, ' (hors ligne)'));
+    }
+    r.w.textContent = fmtW(w);
+    const pct = t.watts && w ? (w / t.watts) * 100 : 0;
+    r.meter.style.width = `${pct.toFixed(1)}%`;
+    r.pct.textContent = `${nf1.format(pct)} %`;
+    r.eff.textContent = online ? fmtEff(w, st.info.hashrate_ghs) : '—';
+    const me = e && e.miners[m.id];
+    r.kwh.textContent = me ? fmtKwh(me.kwh) : '—';
+    r.cost.textContent = me ? fmtMoney(me.cost) : '—';
+    r.day.textContent = me && me.day_cost ? fmtMoney(me.day_cost) : '—';
+    return r.tr;
+  });
+  if (rows.length !== body.rows.length || rows.some((tr, i) => body.rows[i] !== tr)) fill(body, rows);
+}
+
+// ---------- Vue d'ensemble : cartes regroupées par pool ----------
+const groupHeads = new Map();   // pool -> en-tête du groupe
 
 function groupHead(g) {
   let gh = groupHeads.get(g.key);
   if (!gh) {
     const id = `group-${g.key}`;
-    const n = {
-      online: h('span', { class: 'mono' }, '—'),
-      hr: num((v) => hrFmt(v).join(' ')),
-      watts: num((v) => `${nf1.format(v)} W`),
-      eff: h('span', { class: 'mono' }, '—'),
-      shares: num((v) => nf0.format(v)),
-      rej: num((v) => nf0.format(v)),
-      best: h('span', { class: 'mono' }, '—'),
-    };
-    const metric = (label, value, cls = '') => h('div', { class: `metric ${cls}` }, h('dt', {}, label), h('dd', {}, value));
     const title = h('div', { class: 'group-title' });
+    const sum = h('p', { class: 'group-sum mono' });
     const root = h('section', { class: 'group', 'aria-labelledby': id },
-      h('div', { class: 'panel group-head' },
-        title,
-        h('dl', { class: 'metrics group-metrics' },
-          metric('Mineurs en ligne', n.online), metric('Hashrate total', n.hr.el, 'hot'), metric('Puissance', n.watts.el),
-          metric('Efficacité', n.eff), metric('Shares OK / rej.', h('span', {}, n.shares.el, ' / ', h('span', { class: 'rej' }, n.rej.el))),
-          metric('Meilleure share', n.best)),
-        groupChart(g)),
+      h('div', { class: 'panel group-bar' }, title, h('div', { class: 'group-right' }, sum,
+        h('button', { class: 'btn btn-small', type: 'button', onclick: () => { state.cumulKey = `pool:${g.key}`; selectTab('tab-cumul', true); } }, 'Cumul →'))),
       h('div', { class: 'cards' }));
-    gh = { root, title, n, id, cards: root.lastChild };
+    gh = { root, title, sum, id, cards: root.lastChild };
     groupHeads.set(g.key, gh);
   }
-  const t = groupTotals(g);
-  const th = t.ghs / 1000;
+  const t = totalsOf(g.miners);
   fill(gh.title,
     h('h2', { id: gh.id }, g.pool ? g.pool.name : 'Pool inconnu'),
     g.pool ? [' ', modeBadge(g.pool.mode), ' ', h('span', { class: 'badge' }, g.pool.coin)] : null,
-    h('p', { class: 'muted' }, g.pool ? `${g.pool.host}:${g.pool.port}` : 'Mineurs dont le pool n\'est pas dans la liste (onglet Pools).'));
+    h('p', { class: 'muted mono' }, g.pool ? `${g.pool.host}:${g.pool.port}` : 'Mineurs dont le pool n\'est pas dans la liste (onglet Pools).'));
   gh.root.style.setProperty('--group', coinColor(g.pool && g.pool.coin));
-  gh.n.online.textContent = `${t.online} / ${g.miners.length}`;
-  gh.n.hr.set(t.ghs);
-  gh.n.watts.set(t.watts || null);
-  gh.n.eff.textContent = t.watts && th ? `${nf1.format(t.watts / th)} J/TH` : '—';
-  gh.n.shares.set(t.acc);
-  gh.n.rej.set(t.rej);
-  gh.n.best.textContent = fmtDiff(t.best);
-  groupChart(g);
+  gh.sum.textContent = `${t.online} / ${t.count} en ligne · ${fmtHashrate(t.ghs)} · ${fmtW(t.watts)}`;
   fill(gh.cards, g.miners.map((m) => cardFor(m)));
   return gh.root;
 }
 
-// Couleur d'accent d'un groupe selon l'asset, comme les thèmes de pool du cockpit d'origine.
-function coinColor(coin) {
-  return ({ BTC: 'var(--amber)', BCH: 'var(--emerald)', DGB: 'var(--cyan)' })[coin] || 'var(--purple)';
+function renderHeader() {
+  const { miners } = state.data;
+  const t = totalsOf(miners);
+  $('fleet-meta').textContent = miners.length
+    ? `${t.count} mineur${t.count > 1 ? 's' : ''} · ${t.online} en ligne · ${fmtHashrate(t.ghs)} · ${fmtW(t.watts)} · ${fmtEff(t.watts, t.ghs)}`
+    : 'Les pools de vos mineurs AxeOS, sur cette machine.';
 }
 
 function renderOverview() {
   const { miners } = state.data;
   $('overview-empty').classList.toggle('hidden', miners.length > 0);
   for (const id of [...overviewCards.keys()]) if (!miners.some((m) => m.id === id)) overviewCards.delete(id);
+  renderEnergy();
   fill($('cards'), groupsOf(miners).map((g) => groupHead(g)));
 }
+
+// ---------- historiques cumulés (Vue d'ensemble et Cumul) ----------
+function cumulCharts(target, note, query, period, force) {
+  const key = `${query}&period=${period}`;
+  if (!force && target.dataset.key === key && Date.now() - Number(target.dataset.at || 0) < 60000) return;
+  target.dataset.key = key;
+  target.dataset.at = String(Date.now());
+  getHistory(key, force ? 0 : 55000).then((hist) => {
+    if (target.dataset.key !== key) return;
+    const pts = hist.points;
+    const common = { times: pts.map((p) => p.t), range: [hist.start, hist.end], gap: hist.bucket * 3, zero: true };
+    note.textContent = pts.length
+      ? `${PERIOD_LABELS[period]} · additionné sur les mineurs déclarés · un point = ${fmtMinutes(hist.bucket)}.`
+      : `Aucune donnée sur ${PERIOD_LABELS[period]} : le cockpit enregistre un point par minute tant qu'il tourne.`;
+    fill(target,
+      lineChart({ ...common, title: 'Hashrate cumulé', unit: 'TH/s', fmt: (v) => nf2.format(v),
+        series: [{ label: 'Hashrate', values: pts.map((p) => (p.hashrate === null ? null : p.hashrate / 1000)) }] }),
+      lineChart({ ...common, title: 'Puissance cumulée', unit: 'W', fmt: (v) => nf1.format(v),
+        series: [{ label: 'Puissance', values: pts.map((p) => p.power) }] }));
+  }).catch((err) => { note.textContent = `Historique indisponible : ${err.message}`; target.dataset.at = '0'; });
+}
+
+function periodButtons(groupId, current) {
+  for (const b of document.querySelectorAll(`#${groupId} [data-period]`)) b.setAttribute('aria-pressed', String(b.dataset.period === current));
+}
+
+function renderGlobalHist(force = false) {
+  const has = state.data && state.data.miners.length > 0;
+  $('global-hist').classList.toggle('hidden', !has);
+  if (!has || state.tab !== 'tab-overview') return;
+  periodButtons('global-period', state.globalPeriod);
+  cumulCharts($('global-charts'), $('global-note'), 'all=1', state.globalPeriod, force);
+}
+
+$('global-period').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-period]');
+  if (!b) return;
+  state.globalPeriod = b.dataset.period;
+  renderGlobalHist(true);
+});
+
+// ---------- onglet Cumul : la page d'un mineur, additionnée (D-036) ----------
+const cumulDetail = new DetailPage({ withConsole: false, onSettings: () => refresh() });
+$('cumul-detail').append(cumulDetail.root);
+let aggHero = null;
+
+// Une carte d'instruments pour plusieurs mineurs : somme du hashrate et de la puissance,
+// un anneau par mineur (sa puce la plus chaude), compteurs additionnés.
+function aggCard() {
+  const g = gauge(hrFmt);
+  const power = bar((v, max) => `${nf1.format(v)} W / ${nf0.format(max)} W`);
+  const eff = h('span', { class: 'badge badge-glow mono' }, '— J/TH');
+  const acc = num((v) => nf0.format(v));
+  const rej = num((v) => nf0.format(v));
+  const n = { foot: h('span', {}, ''), freq: h('span', { class: 'mono' }, ''), rings: h('div', { class: 'rings' }),
+    online: h('span', {}, '—'), eff: h('span', {}, '—'), fan: h('span', { class: 'mono' }, '—'), maxw: h('span', { class: 'mono head-note' }, ''),
+    best: h('span', { class: 'amber' }, '—'), bestWho: h('span', {}, ''), lat: h('span', { class: 'cyan' }, '—'), vd: h('span', {}, '—'),
+    success: h('span', {}, ''), uptime: h('span', { class: 'head-note mono uptime' }, '') };
+  const ringMap = new Map();
+  const legend = h('div', { class: 'card-foot legend' },
+    h('span', { class: 'lg-ok' }, '● < 62 °C'), h('span', { class: 'lg-warm' }, '● 62–68 °C'), h('span', { class: 'lg-hot' }, `● > ${SAFE_TEMP} °C`));
+  const root = h('article', { class: 'panel card live big', 'aria-label': 'Instruments cumulés' },
+    h('div', { class: 'grid-4' },
+      kcard(true, 'k-hash', 'Hashrate cumulé', eff, g.el, h('div', { class: 'card-foot' }, n.foot, n.freq)),
+      kcard(true, 'k-temp', 'Températures (max par mineur)', h('span', { class: 'head-note' }, 'Max sûr : ', h('strong', {}, `${SAFE_TEMP} °C`)), n.rings, legend),
+      kcard(true, 'k-energy', 'Énergie & refroidissement', n.maxw, power.el,
+        h('div', { class: 'tiles two' }, tile('Mineurs en ligne', n.online), tile('Efficacité', n.eff)),
+        h('div', { class: 'fan-row' }, h('span', { class: 'muted' }, 'Ventilateurs (moyenne)'), n.fan)),
+      kcard(true, 'k-count', 'Compteurs clés', n.uptime,
+        h('div', { class: 'tiles two' },
+          tile('Shares OK / Rej.', h('span', {}, acc.el, ' / ', h('span', { class: 'rej' }, rej.el)), n.success),
+          tile('Best Diff Session', n.best, n.bestWho),
+          tile('Latence Stratum', n.lat, 'moyenne · submit → réponse'),
+          tile('Cible Vardiff', n.vd, 'Fixée par la pool')))));
+  return {
+    root,
+    update(miners, live) {
+      const t = totalsOf(miners);
+      const avg = miners.reduce((a, m) => a + ((m.status && m.status.online && m.status.info && m.status.info.avg_hashrate_ghs) || 0), 0);
+      g.set(t.online ? t.ghs : null, avg || null);
+      eff.textContent = fmtEff(t.watts, t.ghs);
+      n.foot.textContent = `Somme de ${t.online} / ${t.count} mineur${t.count > 1 ? 's' : ''}${avg ? ` · moyenne ${fmtHashrate(avg)}` : ''}`;
+      const maxw = miners.reduce((a, m) => a + ((m.status && m.status.info && m.status.info.max_power_w) || 0), 0);
+      power.set(t.watts, maxw || null);
+      n.maxw.textContent = maxw ? `Alims ${nf0.format(maxw)} W` : '';
+      n.online.textContent = `${t.online} / ${t.count}`;
+      n.eff.textContent = fmtEff(t.watts, t.ghs);
+      const fans = miners.map((m) => m.status && m.status.online && m.status.info && m.status.info.fan_pct).filter(Number.isFinite);
+      n.fan.textContent = fans.length ? `${nf0.format(fans.reduce((a, b) => a + b, 0) / fans.length)} % · ${fans.length} ventilateur${fans.length > 1 ? 's' : ''}` : '—';
+      acc.set(t.acc);
+      rej.set(t.rej);
+      n.success.textContent = t.acc + t.rej ? `${nf2.format((t.acc / (t.acc + t.rej)) * 100)} % succès` : '';
+      let best = 0;
+      let who = '';
+      for (const m of miners) {
+        const b = m.status && m.status.info && m.status.info.best_session_diff;
+        if (b > best) { best = b; who = m.name; }
+      }
+      n.best.textContent = fmtDiff(best);
+      n.bestWho.textContent = who ? `(${who})` : '';
+      const lats = miners.map((m) => live && live[m.id] && live[m.id].latency_ms).filter(Number.isFinite);
+      n.lat.textContent = lats.length ? `${nf0.format(lats.reduce((a, b) => a + b, 0) / lats.length)} ms` : '—';
+      const vds = [...new Set(miners.map((m) => live && live[m.id] && live[m.id].vardiff).filter(Boolean))];
+      n.vd.textContent = !vds.length ? '—' : vds.length === 1 ? nf0.format(vds[0]) : `${nf0.format(Math.min(...vds))} – ${nf0.format(Math.max(...vds))}`;
+      // un anneau par mineur, dans sa couleur du visualiseur
+      for (const id of [...ringMap.keys()]) if (!miners.some((m) => m.id === id)) ringMap.delete(id);
+      const rs = miners.slice(0, 6).map((m, i) => {
+        let r = ringMap.get(m.id);
+        if (!r) { r = ring(m.name, ''); ringMap.set(m.id, r); }
+        r.el.querySelector('.ring-label').style.setProperty('color', textColor(i));
+        const info = m.status && m.status.online && m.status.info;
+        r.set(info ? Math.max(info.temp_c || 0, info.temp2_c || 0) || null : null);
+        return r.el;
+      });
+      if (rs.length !== n.rings.children.length || rs.some((x, i) => n.rings.children[i] !== x)) fill(n.rings, rs);
+    },
+  };
+}
+
+function cumulScopes() {
+  const miners = state.data ? state.data.miners : [];
+  const out = [{ key: 'all', query: 'all=1', kind: 'all', label: 'Σ Parc', group: 'Tout', miners, title: 'Tout le parc' }];
+  for (const c of coinsOf(miners)) {
+    out.push({ key: `coin:${c.coin}`, query: `coin=${encodeURIComponent(c.coin)}`, kind: 'coin', label: c.coin === '?' ? 'Asset inconnu' : c.coin,
+      group: 'Par asset', miners: c.miners, title: c.coin === '?' ? 'Asset inconnu' : `Asset ${c.coin}`, groups: c.groups });
+  }
+  for (const g of groupsOf(miners)) {
+    out.push({ key: `pool:${g.key}`, query: `pool=${g.key}`, kind: 'pool', label: g.pool ? g.pool.name : 'Pool inconnu', group: 'Par pool',
+      miners: g.miners, title: g.pool ? g.pool.name : 'Pool inconnu', pool: g.pool });
+  }
+  return out;
+}
+
+function renderCumul(force = false) {
+  if (state.tab !== 'tab-cumul' || !state.data) return;
+  const scopes = cumulScopes();
+  let sc = scopes.find((x) => x.key === state.cumulKey);
+  if (!sc) { sc = scopes[0]; state.cumulKey = sc.key; }
+  const t = totalsOf(sc.miners);
+  let best = 0;
+  let bestWho = '';
+  for (const m of sc.miners) {
+    const b = m.status && m.status.info && m.status.info.best_diff;
+    if (b > best) { best = b; bestWho = m.name; }
+  }
+  const groups = [];
+  for (const x of scopes) {
+    if (!groups.length || groups[groups.length - 1].name !== x.group) groups.push({ name: x.group, items: [] });
+    groups[groups.length - 1].items.push(x);
+  }
+  const badgeNodes = sc.pool ? [modeBadge(sc.pool.mode), h('span', { class: 'badge' }, sc.pool.coin)] : [];
+  const live = cumulDetail.liveState || {};
+  fill($('cumul-banner'), h('header', { class: 'panel banner' },
+    h('div', { class: 'banner-row' },
+      h('div', { class: 'brand' }, h('div', { class: 'coin-badge', 'aria-hidden': 'true' }, 'Σ'),
+        h('div', {},
+          h('div', { class: 'brand-row' }, h('h2', {}, sc.title), badgeNodes,
+            best ? h('span', { class: 'badge badge-best mono' }, `🏆 Best ever ${fmtDiff(best)}`, h('span', { class: 'muted' }, ` (${bestWho})`)) : null),
+          h('p', { class: 'top-meta mono' }, sc.pool ? `stratum+tcp://${sc.pool.host}:${sc.pool.port} · ` : '',
+            h('span', { class: 'ok' }, `${t.online} / ${t.count} mineur${t.count > 1 ? 's' : ''} en ligne`), ' : ',
+            sc.miners.map((m, i) => {
+              const s = h('span', { class: 'who' }, m.name);
+              s.style.setProperty('color', textColor(i));
+              const info = m.status && m.status.online && m.status.info;
+              return [i ? ' · ' : '', s, ` ${info ? fmtHashrate(info.hashrate_ghs) : 'hors ligne'}`];
+            })))),
+      h('div', { class: 'head-right' }, h('span', { class: 'mono muted' }, `cumul de ${t.count} mineur${t.count > 1 ? 's' : ''}`),
+        h('button', { class: 'btn btn-small', type: 'button', 'aria-pressed': String(cumulDetail.paused), onclick: () => { cumulDetail.setPaused(!cumulDetail.paused); renderCumul(); } },
+          cumulDetail.paused ? '▶ Reprendre' : '❚❚ Pause'))),
+    h('nav', { class: 'subtabs', 'aria-label': 'Cumul affiché' }, groups.map((g) => h('div', { class: 'subtab-group', role: 'group', 'aria-label': g.name },
+      h('span', { class: 'subtab-label mono' }, g.name),
+      g.items.map((x) => h('button', { class: 'subtab', type: 'button', 'aria-pressed': String(x.key === sc.key),
+        onclick: () => { state.cumulKey = x.key; renderCumul(true); } }, x.label, h('span', { class: 'count mono' }, ` ${x.miners.length}`))))))));
+  if (!aggHero) {
+    aggHero = aggCard();
+    fill($('cumul-hero'), aggHero.root);
+  }
+  aggHero.update(sc.miners, live);
+  cumulDetail.setScope({
+    query: sc.query, kind: sc.kind, miners: sc.miners.map((m) => ({ id: m.id, name: m.name })), title: sc.title,
+    poolTitle: sc.title, poolBadges: badgeNodes.map((b) => b.cloneNode(true)),
+    poolLabel: sc.pool ? `${sc.pool.host}:${sc.pool.port}` : null,
+  });
+  periodButtons('cumul-period', state.cumulPeriod);
+  cumulCharts($('cumul-charts'), $('cumul-charts-note'), sc.query, state.cumulPeriod, force);
+}
+
+$('cumul-period').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-period]');
+  if (!b) return;
+  state.cumulPeriod = b.dataset.period;
+  renderCumul(true);
+});
 
 // ---------- onglet d'un mineur ----------
 let minerFormKey = null;
@@ -476,6 +744,132 @@ function currentMinerId() {
   return t ? t.dataset.miner : null;
 }
 
+const minerDetail = new DetailPage({ withConsole: true, onSettings: () => refresh() });
+$('miner-detail').append(minerDetail.root);
+
+// Bandeau du mineur : nom, best ever, pool en cours, ⚙ Configurer (fenêtre) et Pause.
+function minerBanner(m) {
+  const st = m.status;
+  const info = st && st.info;
+  const online = Boolean(st && st.online);
+  const poolId = m.pool_used;
+  const pool = poolId ? poolById(poolId) : null;
+  const cur = info && (info.using_fallback ? info.fallback : info.primary);
+  const ls = (minerDetail.liveState || {})[m.id];
+  const badgeEl = h('div', { class: 'coin-badge', 'aria-hidden': 'true' }, pool ? pool.coin.slice(0, 3) : '⛏');
+  badgeEl.style.setProperty('--coin', coinColor(pool && pool.coin));
+  fill($('miner-banner'), h('header', { class: 'panel banner' },
+    h('div', { class: 'banner-row' },
+      h('div', { class: 'brand' }, badgeEl,
+        h('div', {},
+          h('div', { class: 'brand-row' },
+            h('h2', { id: 'miner-title' }, m.name),
+            h('span', { class: `pill ${!st ? 'pill-wait' : online ? 'pill-ok live-dot' : 'pill-off'}` }, !st ? 'En attente' : online ? 'En ligne' : 'Hors ligne'),
+            info && info.best_diff ? h('span', { class: 'badge badge-best mono' }, '🏆 Best ever ', h('strong', {}, fmtDiff(info.best_diff))) : null,
+            info && info.best_session_diff ? h('span', { class: 'badge badge-muted mono' }, `Best session ${fmtDiff(info.best_session_diff)}`) : null),
+          h('p', { class: 'top-meta mono' },
+            cur && cur.url ? h('span', { class: 'cyan' }, `stratum+tcp://${cur.url}:${cur.port || ''}`) : 'pool : —',
+            pool ? [' · ', h('strong', {}, pool.name), ' ', modeBadge(pool.mode)] : ' · pool hors liste',
+            info ? ` · ${[info.model, info.asic_model && `${info.asic_model}${info.asic_count ? ` × ${info.asic_count}` : ''}`, info.version && `firmware ${info.version}`].filter(Boolean).join(' · ')}` : '',
+            ' · worker ', h('span', { class: 'ok' }, m.worker),
+            ` · secours : ${info && info.fallback && info.fallback.url ? `${info.fallback.url}:${info.fallback.port}` : 'aucun'}`))),
+      h('div', { class: 'head-right' },
+        h('span', { class: 'age mono' }, online && st.checked_at ? `lu il y a ${Math.max(0, Math.round(Date.now() / 1000 - clockOffset - st.checked_at))} s` : ''),
+        h('span', { class: `badge mono ${ls && ls.connected ? 'badge-glow' : 'badge-muted'}`, title: ls && ls.error ? ls.error : '' },
+          `● Logs : ${ls && ls.connected ? 'connecté' : 'déconnecté'}`),
+        h('button', { class: 'btn btn-cfg', type: 'button', onclick: () => openConfig() }, '⚙ Configurer'),
+        h('button', { class: 'btn', type: 'button', 'aria-pressed': String(minerDetail.paused),
+          onclick: () => { minerDetail.setPaused(!minerDetail.paused); renderMinerPanel(); } }, minerDetail.paused ? '▶ Reprendre' : '❚❚ Pause')))));
+  $('panel-miner').setAttribute('aria-describedby', 'miner-title');
+}
+
+function openConfig(tab = 'pool') {
+  const m = minerById(currentMinerId());
+  if (!m) return;
+  $('cfg-title').textContent = `⚙ Configuration — ${m.name}`;
+  fill($('cfg-miner-info'), h('dt', {}, 'Nom'), h('dd', {}, m.name), h('dt', {}, 'Adresse'), h('dd', { class: 'mono' }, m.host),
+    h('dt', {}, 'Worker'), h('dd', { class: 'mono' }, m.worker));
+  selectCfgTab(tab);
+  if (!$('cfg-dialog').open) $('cfg-dialog').showModal();
+}
+
+function selectCfgTab(tab) {
+  for (const [t, p] of [['cfg-tab-pool', 'cfg-pool'], ['cfg-tab-miner', 'cfg-miner']]) {
+    const on = p === `cfg-${tab}`;
+    $(t).setAttribute('aria-selected', String(on));
+    $(t).tabIndex = on ? 0 : -1;
+    $(p).hidden = !on;
+  }
+}
+
+$('cfg-close').addEventListener('click', () => $('cfg-dialog').close());
+$('cfg-tab-pool').addEventListener('click', () => selectCfgTab('pool'));
+$('cfg-tab-miner').addEventListener('click', () => selectCfgTab('miner'));
+$('cfg-dialog').addEventListener('keydown', (e) => {
+  if (!e.target.closest('[role="tab"]') || !['ArrowLeft', 'ArrowRight'].includes(e.key)) return;
+  const next = e.target.id === 'cfg-tab-pool' ? 'miner' : 'pool';
+  selectCfgTab(next);
+  $(`cfg-tab-${next}`).focus();
+});
+$('cfg-dialog').addEventListener('click', (e) => { if (e.target === $('cfg-dialog')) $('cfg-dialog').close(); });
+$('cfg-edit-miner').addEventListener('click', () => {
+  const m = minerById(currentMinerId());
+  $('cfg-dialog').close();
+  if (!m) return;
+  selectTab('tab-setup', true);
+  editMiner(m);
+});
+
+async function switchFromMenu(m, p) {
+  const fb = m.detected && m.detected.fallback && m.detected.fallback !== p.id ? poolById(m.detected.fallback) : null;
+  const ok = window.confirm(`Basculer « ${m.name} » sur « ${p.name} » (${p.coin}) ?\n\n`
+    + `Stratum : ${p.host}:${p.port}\nUtilisateur : ${stratumUser(p, m.worker)}\n\nLe mineur va être reconfiguré puis redémarré.`);
+  if (!ok) return;
+  try {
+    await api(`/api/miners/${m.id}/apply`, { method: 'POST', body: { primary: p.id, fallback: fb ? fb.id : null } });
+    announce(`Bascule de « ${m.name} » vers « ${p.name} » envoyée.`);
+    await refresh();
+  } catch (err) {
+    window.alert(`Bascule impossible : ${err.message}`);
+  }
+}
+
+function copyStratum(m) {
+  const info = m.status && m.status.info;
+  const cur = info && info.primary;
+  if (!cur || !cur.url) return;
+  const txt = `stratum+tcp://${cur.url}:${cur.port}\nUtilisateur : ${cur.user}`;
+  if (navigator.clipboard) navigator.clipboard.writeText(txt).then(() => announce('Configuration stratum copiée.'), () => {});
+}
+
+installContextMenu($('panel-miner'), () => {
+  const m = minerById(currentMinerId());
+  if (!m) return null;
+  const list = pools();
+  return [
+    { section: `Basculer « ${m.name} » sur…` },
+    ...(list.length ? list.map((p) => ({ label: `${p.name}`, hint: p.id === m.pool_used ? '● actif' : p.coin,
+      disabled: p.id === m.pool_used, action: () => switchFromMenu(m, p) })) : [{ section: 'Aucun pool enregistré' }]),
+    { section: 'Actions' },
+    { label: '⚙ Configurer…', action: () => openConfig() },
+    { label: '📋 Copier la config stratum', action: () => copyStratum(m) },
+    { label: '↻ Rafraîchir les stats du pool', action: () => minerDetail.refreshSlow() },
+    { label: '↺ Réinitialiser les résolutions', action: () => minerDetail.resetCounters() },
+    { label: '🧹 Vider la console', action: () => minerDetail.clearConsole() },
+    { label: minerDetail.paused ? '▶ Reprendre le direct' : '❚❚ Mettre en pause', action: () => { minerDetail.setPaused(!minerDetail.paused); renderMinerPanel(); } },
+  ];
+});
+
+installContextMenu($('panel-cumul'), () => [
+  { section: 'Cumul' },
+  ...cumulScopes().map((x) => ({ label: `${x.group === 'Tout' ? '' : `${x.group} · `}${x.label}`, hint: `${x.miners.length}`,
+    disabled: x.key === state.cumulKey, action: () => { state.cumulKey = x.key; renderCumul(true); } })),
+  { section: 'Actions' },
+  { label: '↻ Rafraîchir les stats', action: () => cumulDetail.refreshSlow() },
+  { label: '↺ Réinitialiser les résolutions', action: () => cumulDetail.resetCounters() },
+  { label: cumulDetail.paused ? '▶ Reprendre le direct' : '❚❚ Mettre en pause', action: () => { cumulDetail.setPaused(!cumulDetail.paused); renderCumul(); } },
+]);
+
 function renderMinerPanel(force = false) {
   const m = minerById(currentMinerId());
   if (!m) return;
@@ -485,6 +879,15 @@ function renderMinerPanel(force = false) {
     fill($('miner-head'), headCard.card.root);
   }
   headCard.card.update(m);
+  const pool = m.pool_used ? poolById(m.pool_used) : null;
+  minerDetail.setScope({
+    query: `miner=${m.id}`, kind: 'miner', miners: [{ id: m.id, name: m.name }], title: pool ? pool.name : 'Pool non reconnu',
+    poolTitle: pool ? pool.name : 'Pool non reconnu',
+    poolBadges: pool ? [modeBadge(pool.mode), h('span', { class: 'badge' }, pool.coin)] : null,
+    poolLabel: info && info.primary && info.primary.url ? `${info.primary.url}:${info.primary.port}` : null,
+  });
+  headCard.card.setLive((minerDetail.liveState || {})[m.id]);
+  minerBanner(m);
   fill($('miner-current'), ...(info ? currentLines(m) : [h('p', { class: 'muted' }, 'En attente de la première lecture du mineur…')]));
   renderImport(m);
   renderSwitchStatus(m);
@@ -694,6 +1097,9 @@ function editPool(p) {
   pf('account').value = p.account;
   pf('add_worker').checked = p.add_worker;
   pf('password').value = p.password;
+  pf('block_reward').value = p.block_reward ? p.block_reward.replace('.', ',') : '';
+  pf('price_id').value = p.price_id || '';
+  poolForm.querySelector('.pool-extra').open = Boolean(p.block_reward || p.price_id);
   updateModeFields();
   $('pool-form-title').textContent = `Modifier « ${p.name} »`;
   pf('name').focus();
@@ -737,6 +1143,8 @@ poolForm.addEventListener('submit', async (e) => {
     account: pf('account').value.trim(),
     add_worker: pf('add_worker').checked,
     password: pf('password').value.trim() || 'x',
+    block_reward: pf('block_reward').value.trim(),
+    price_id: pf('price_id').value.trim(),
   };
   try {
     const r = state.editingPoolId
@@ -934,7 +1342,7 @@ async function stopCockpit() {
     return;
   }
   clearInterval(refreshTimer);
-  for (const id of ['panel-overview', 'panel-miner', 'panel-pools', 'panel-setup', 'global-error']) $(id).hidden = true;
+  for (const id of [...PANELS, 'global-error']) $(id).hidden = true;
   document.querySelector('.tabs').hidden = true;
   $('btn-stop').classList.add('hidden');
   const c = $('conn');
@@ -968,11 +1376,50 @@ async function refresh() {
   if (state.firstLoad && !state.data.miners.length) state.tab = 'tab-setup';
   state.firstLoad = false;
   buildTabs();
+  renderHeader();
   renderOverview();
   renderPoolList();
   renderMinerList();
+  renderSettings();
   if (currentMinerId()) renderMinerPanel();
+  renderCumul();
+  renderGlobalHist();
+  // Énergie : relue toutes les 30 s (historique minute), pas à chaque rafraîchissement.
+  if (state.data.miners.length) {
+    const before = energy.at['24h'];
+    loadEnergy('24h').then(() => { if (energy.at['24h'] !== before) renderEnergy(); });
+  }
 }
+
+// ---------- réglages : prix du kWh ----------
+const settingsForm = $('settings-form');
+const kwhInput = settingsForm.elements.namedItem('kwh_price');
+
+function renderSettings() {
+  if (state.settingsDirty || document.activeElement === kwhInput) return;
+  const p = state.data.settings && state.data.settings.kwh_price;
+  kwhInput.value = p ? p.replace('.', ',') : '';
+}
+
+kwhInput.addEventListener('input', () => { state.settingsDirty = true; });
+settingsForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  showError('settings-error', '');
+  $('settings-ok').classList.add('hidden');
+  try {
+    const out = await api('/api/settings', { method: 'PUT', body: { kwh_price: kwhInput.value } });
+    state.settingsDirty = false;
+    if (state.data) state.data.settings = out.settings;
+    energy.at = {};
+    const msg = out.settings.kwh_price ? `Prix enregistré : ${out.settings.kwh_price.replace('.', ',')} €/kWh.` : 'Prix effacé : énergie seule, sans coût.';
+    $('settings-ok').textContent = msg;
+    $('settings-ok').classList.remove('hidden');
+    announce(msg);
+    await refresh();
+  } catch (err) {
+    showError('settings-error', err.message);
+  }
+});
 
 applyTheme(readTheme());
 resetPoolForm();

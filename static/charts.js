@@ -24,9 +24,13 @@ function svgEl(tag, attrs = {}) {
 
 function niceTicks(min, max, count = 4) {
   if (min === max) {
-    const d = Math.abs(min) || 1;
-    min -= d / 2;
-    max += d / 2;
+    // Valeur constante : 0 partout donne l'axe 0 → 4 (pas de « -0 »), sinon ± la moitié de la valeur.
+    if (min === 0) max = 4;
+    else {
+      const d = Math.abs(min) / 2;
+      min -= d;
+      max += d;
+    }
   }
   const raw = (max - min) / count;
   const mag = 10 ** Math.floor(Math.log10(raw));
@@ -109,6 +113,17 @@ export function lineChart(o) {
       d += `${prevT === null || t - prevT > gap ? 'M' : 'L'}${x(t).toFixed(1)},${y(v).toFixed(1)}`;
       prevT = t;
     });
+    // Sous la première courbe d'un axe partant de 0 : un voile néon, comme le cockpit d'origine.
+    if (si === 0 && o.zero && d) {
+      const base = y(Math.max(lo, 0)).toFixed(1);
+      const area = d.split('M').filter(Boolean).map((seg) => {
+        const pts = seg.split('L');
+        const first = pts[0].split(',')[0];
+        const lastX = pts[pts.length - 1].split(',')[0];
+        return `M${first},${base}L${seg}L${lastX},${base}Z`;
+      }).join('');
+      svg.append(svgEl('path', { d: area, class: 'chart-area s1' }));
+    }
     svg.append(svgEl('path', { d, class: `chart-line s${si + 1}` }));
   });
   fig.append(svg);

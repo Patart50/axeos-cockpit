@@ -114,9 +114,11 @@ Testé en v1 au minimum sur un LuckyMiner LV07 Pro. Tableau « Testé sur » dan
 - Périodes : 1 h, 24 h, 7 j, 30 j, 1 an. Changement de pool marqué sur l'axe du temps.
 - Dessinées en SVG par la page, sans bibliothèque (axeos D-027) ; chaque graphique a son résumé texte et un tableau des valeurs accessible au clavier et aux lecteurs d'écran.
 
-## 15. Cumul par pool (Vue d'ensemble)
+## 15. Cumul (onglet « Cumul », D-035)
 
-- Les mineurs sont regroupés par pool réellement utilisé (axeos D-028) : par groupe, nombre de mineurs, hashrate total, puissance totale, efficacité moyenne (W ÷ TH/s), shares cumulées, meilleure share, et graphique du hashrate cumulé.
+- Trois niveaux : tout le parc, **par asset** (tous les pools d'un même coin), **par pool** réellement utilisé (axeos D-028). Par cumul : nombre de mineurs, hashrate total, puissance totale, efficacité moyenne (W ÷ TH/s), shares cumulées, meilleure share, énergie et coût sur la période (24 h, 7 j, 30 j), part du hashrate du parc, graphique du hashrate cumulé (et de la puissance pour le parc).
+- La Vue d'ensemble garde les cartes groupées par pool avec un bandeau court (en ligne, hashrate, puissance) et un panneau **Consommation électrique** : puissance totale, énergie et coût sur 24 h, projections jour et 30 jours, une ligne par mineur.
+- Seuls les mineurs encore déclarés comptent dans un cumul.
 - Un mineur dont le pool n'est pas dans la liste est rangé dans « Pool inconnu » ; un mineur hors ligne compte pour 0.
 
 ## 16. Stats de pool
@@ -135,8 +137,18 @@ Testé en v1 au minimum sur un LuckyMiner LV07 Pro. Tableau « Testé sur » dan
 
 ## 18. Rentabilité
 
-- Réglages : prix du kWh (€), puissance fixe ajoutée (alimentation, switch…).
+- Réglages : prix du kWh (€, livré en v0.5 avec la consommation électrique, D-035), puissance fixe ajoutée (alimentation, switch…).
 - Énergie consommée calculée depuis l'historique (puissance × temps), par pool et par jour.
 - Cours de l'asset en euros : service public de cours (CoinPaprika, comme le cockpit d'origine), **désactivé par défaut**, à activer dans les réglages, signalé, cache 5 min ; seul l'identifiant de l'asset est envoyé.
 - Montants en `Decimal`, jamais en `float` (principe du programme).
 - Espérance de bloc pour un pool solo : temps moyen = difficulté réseau × 2³² ÷ hashrate, probabilité sur 24 h et 30 j, avec un rappel que l'écart réel peut être très grand.
+
+## 19. Direct, visualiseur, pool, rentabilité, blocs (v0.6, D-036)
+
+- **Flux** : un fil par mineur lit `ws://<mineur>/api/ws` (client WebSocket RFC 6455, bibliothèque standard), reconnexion 5 s → 60 s. Lignes reconnues : `asic_result` (ASIC, nonce, diff, « of » vardiff), `stratum_api tx mining.submit`, `rx` résultat (acceptée / refusée + motif), `mining.notify` (job, nbits → difficulté réseau, merkle), `mining.set_difficulty`, `power` (vout, iout). Codes couleur ANSI retirés.
+- **Événements** numérotés en mémoire (20 000 au plus) ; `GET /api/live?<portée>&since=<seq>[&logs=1]` renvoie la suite (une page qui s'ouvre reçoit les 5 dernières minutes). Portée : `miner=<id>`, `pool=<id|inconnu>`, `coin=<symbole|?>` ou `all=1`.
+- **Shares** jugées par la pool enregistrées (table `shares`, 30 jours), record par mineur et par pool (`records`), **blocs** = share ≥ difficulté réseau (`blocks`, gardés). Latence = réponse de la pool − envoi.
+- `GET /api/poolstats` : meilleure share, acceptées et rejetées sur 24 h, meilleure share par heure, rejets par motif, best ever local, hashrate moyen 1 h / 24 h, dernière share, difficulté réseau.
+- `GET /api/economics?period=24h|7d|30d|all` : énergie (historique) × prix du kWh, blocs acceptés × récompense saisie × cours (si activés), résultat ; espérance par pool utilisé : temps moyen = difficulté × 2³² ÷ hashrate, P(24 h), P(30 j), coins par jour ; projection par jour. Montants en `Decimal`, rendus en texte.
+- Cours CoinPaprika : lus toutes les 10 minutes au plus, **uniquement** si « Cours en ligne » est coché et pour les pools qui ont un identifiant de cours.
+- Page : voir D-036 (ordre des blocs, fenêtre de configuration, menu du clic droit, sous-onglets du Cumul).
