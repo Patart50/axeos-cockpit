@@ -9,6 +9,7 @@
     <link rel="icon" href="/static/icone.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="/static/app.css" />
     <link rel="stylesheet" href="/static/cockpit.css" />
+    <script src="/static/vendor/qrcode.js"></script>
     <script type="module" src="/static/app.js"></script>
   </head>
   <body>
@@ -72,6 +73,31 @@
           </div>
           <p class="muted foot-note">Puissance lue sur chaque mineur (AxeOS) ; énergie mesurée par l'historique du cockpit (une mesure par minute, uniquement quand le cockpit tourne). Les cumuls par pool et par asset sont dans l'onglet « Cumul ».</p>
         </section>
+        <details id="group-switch" class="panel group-switch hidden">
+          <summary><span class="card-label">⇄ Bascule groupée</span> <span class="muted">— le même pool sur plusieurs mineurs</span></summary>
+          <form id="group-form" class="group-form" novalidate>
+            <fieldset class="field">
+              <legend>Mineurs à basculer</legend>
+              <div id="group-miners" class="group-miners"></div>
+            </fieldset>
+            <div class="field-row">
+              <label class="field grow">
+                <span>Pool principal</span>
+                <select id="group-primary"></select>
+              </label>
+              <label class="field grow">
+                <span>Pool de secours</span>
+                <select id="group-fallback"></select>
+              </label>
+            </div>
+            <p class="muted small">Chaque mineur reçoit sa config (avec son propre worker) puis redémarre, l'un après l'autre : environ 30 s sans miner chacun. Le secours n'est envoyé qu'aux mineurs dont le firmware le gère.</p>
+            <p id="group-error" class="error hidden" role="alert"></p>
+            <div class="actions">
+              <button class="btn btn-primary" type="submit" id="btn-group-apply">Appliquer</button>
+            </div>
+            <ul id="group-results" class="group-results" aria-live="polite"></ul>
+          </form>
+        </details>
         <div id="cards" class="groups"></div>
         <section id="global-hist" class="panel block charts hidden" aria-labelledby="global-hist-title">
           <div class="charts-head">
@@ -279,6 +305,16 @@
           <div class="panel list-panel">
             <h3>Pools enregistrés</h3>
             <ul id="pool-list" class="miner-list"></ul>
+            <div class="transfer">
+              <h4>Sauvegarder ou reprendre ses pools</h4>
+              <p class="muted small">Le fichier exporté contient vos comptes, adresses et mots de passe stratum : gardez-le pour vous. L'import ajoute les fiches absentes et ignore celles déjà présentes.</p>
+              <div class="actions">
+                <button class="btn" type="button" id="btn-pools-export">⬇ Exporter les pools</button>
+                <button class="btn" type="button" id="btn-pools-import">⬆ Importer un fichier…</button>
+                <input type="file" id="pools-file" accept="application/json,.json" class="sr-only" tabindex="-1" aria-hidden="true" />
+              </div>
+              <div id="pools-transfer-result" class="transfer-result" role="status"></div>
+            </div>
           </div>
         </div>
       </section>
@@ -336,6 +372,40 @@
         </div>
       </section>
 
+      <!-- À propos et limites (auteur et soutien obligatoires, D-011) -->
+      <section role="tabpanel" id="panel-about" aria-labelledby="tab-about" hidden>
+        <h2>À propos et limites</h2>
+        <div class="about-grid">
+          <section class="panel block" aria-labelledby="about-what">
+            <h3 id="about-what">Ce que fait le cockpit</h3>
+            <p>Il suit vos mineurs AxeOS (Bitaxe, NerdQaxe, LuckyMiner…) depuis cette machine : état en direct, flux de logs, historique, cumuls, stats du pool, rentabilité. Il change leur pool, un par un ou plusieurs à la fois, avec un pool de secours.</p>
+            <h3>Confidentialité et réseau</h3>
+            <ul>
+              <li>Le serveur tourne sur votre machine et ne parle qu'aux mineurs déclarés.</li>
+              <li>Vers Internet, seulement ce que vous activez : les stats d'un pool si vous saisissez son URL, les cours si vous cochez « Cours en ligne ».</li>
+              <li>Configuration et historique restent dans <code>config.json</code> et <code>axeos-cockpit.db</code>, à côté du script. Aucune télémétrie.</li>
+              <li>Le cockpit n'est joignable que depuis cette machine (un seul poste) ; une page web malveillante ne peut pas reconfigurer vos mineurs.</li>
+            </ul>
+          </section>
+          <section class="panel block" aria-labelledby="about-limits">
+            <h3 id="about-limits">Limites à connaître</h3>
+            <ul>
+              <li><strong>Blocs trouvés</strong> : une share au-dessus de la difficulté réseau, acceptée par la pool. Sans nœud, le cockpit ne vérifie pas que le bloc est entré dans la chaîne.</li>
+              <li><strong>Espérance de bloc</strong> : une moyenne. Pour un petit mineur en solo, l'attente réelle peut être de plusieurs années, ou ne jamais aboutir.</li>
+              <li><strong>Stats du pool</strong> : chaque site a son propre format. Quatre formats sont reconnus (CKPool, Public-Pool, Miningcore, Offchain) ; pour un autre, ouvrez une issue « Nouveau format de stats de pool ».</li>
+              <li><strong>Historique</strong> : enregistré seulement quand le cockpit tourne.</li>
+              <li><strong>Mots de passe stratum</strong> : AxeOS ne les renvoie pas ; un pool importé depuis un mineur prend « x ».</li>
+              <li><strong>Compatibilité</strong> : testé sur LuckyMiner LV07 Pro ; les autres firmwares dérivés d'ESP-Miner devraient fonctionner, vos retours sont les bienvenus.</li>
+              <li>Outil fourni sans garantie (licence AGPL-3.0). Rien ici n'est un conseil financier ou fiscal.</li>
+            </ul>
+          </section>
+          <section class="panel block about-support" id="soutien" aria-labelledby="about-support-title" tabindex="-1">
+            <h3 id="about-support-title">Auteur et soutien</h3>
+            <div id="support-box"></div>
+          </section>
+        </div>
+      </section>
+
       <section id="stopped" class="panel stopped hidden" aria-labelledby="stopped-title">
         <h2 id="stopped-title" tabindex="-1">Cockpit arrêté</h2>
         <p>Le serveur est coupé, vos mineurs continuent de miner. Vous pouvez fermer cet onglet.</p>
@@ -347,7 +417,7 @@
 
     <footer class="foot">
       Créé par <a href="https://github.com/Patart50" rel="noopener noreferrer" target="_blank">Arnaud (Patart50)</a>
-      · <a href="https://github.com/sponsors/Patart50" rel="noopener noreferrer" target="_blank">Soutenir le projet</a>
+      · <a href="#soutien" id="footer-support">Soutenir le projet</a>
       · <span id="app-version" class="muted"></span>
     </footer>
   </body>

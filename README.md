@@ -2,7 +2,7 @@
 
 Cockpit local pour gérer les pools de vos mineurs AxeOS (Bitaxe, NerdQaxe, LuckyMiner et autres firmwares dérivés d'ESP-Miner) depuis une seule page : plusieurs mineurs, pools solo ou partagés, pool de secours, bascule en un clic.
 
-> **État : en développement (v0.4.0).** Mineurs, pools solo ou partagés, bascule, pool de secours, historique et graphiques fonctionnent. Prochaines étapes : stats de pool, meilleure share et blocs, rentabilité. Feuille de route : [`docs/SPEC.md`](docs/SPEC.md), § 12.
+> **État : en développement (v0.7.0), avant la v1.0.0.** Toutes les fonctions prévues sont là ; reste la relecture finale. Feuille de route : [`docs/SPEC.md`](docs/SPEC.md), § 12.
 
 ## Ce que fera la v1
 
@@ -12,6 +12,8 @@ Cockpit local pour gérer les pools de vos mineurs AxeOS (Bitaxe, NerdQaxe, Luck
 - **Un onglet par mineur**, comme le cockpit d'origine : jauge, températures, énergie, compteurs (latence stratum, vardiff), **visualiseur des résolutions ASIC en temps réel**, shares envoyées à la pool, stats du pool, rentabilité et espérance de bloc, blocs trouvés, console des logs AxeOS, historique. Configuration dans une fenêtre (⚙), actions au clic droit.
 - **Pools solo ou partagés** : en solo, le compte doit être une adresse de paiement (vérifiée pour BTC) ; en partagé, c'est le compte du pool.
 - **Bascule groupée** : un même pool sur plusieurs mineurs à la fois.
+- **Import / export des pools** en JSON, pour une sauvegarde ou un autre poste (le fichier contient vos comptes et mots de passe de pool : gardez-le pour vous).
+- **Stats du site du pool** : quatre formats reconnus (CKPool, Public-Pool, Miningcore, Offchain). Pour un autre pool, ouvrez une issue [« Nouveau format de stats de pool »](https://github.com/Patart50/axeos-cockpit/issues/new?template=format-stats-pool.yml).
 
 ## Principes
 
@@ -84,7 +86,13 @@ Une branche et une PR par jalon. Décisions numérotées dans [`docs/DECISIONS.m
 
 ## Auteur et soutien
 
-Créé par [Arnaud (Patart50)](https://github.com/Patart50). Si l'outil vous rend service, vous pouvez soutenir le projet via [GitHub Sponsors](https://github.com/sponsors/Patart50) ; les adresses de don seront affichées dans l'outil (page « À propos et limites »).
+Créé par [Arnaud (Patart50)](https://github.com/Patart50). axeos-cockpit est libre et gratuit, sans publicité ni télémétrie. Si l'outil vous rend service, vous pouvez soutenir son développement :
+
+- [GitHub Sponsors](https://github.com/sponsors/Patart50)
+- Bitcoin (réseau Bitcoin uniquement) : `bc1qd5j0yrrxp6wrk5ds0xne97hdrz5fvxjl8q22p4`
+- Ethereum et réseaux EVM : `0x7e4b6bad06813506b724b5ea3cc9545a7b97eba4`
+
+Les mêmes adresses, avec leurs QR codes, sont dans l'onglet « À propos » du cockpit. Vérifiez toujours l'adresse avant d'envoyer : une transaction crypto ne s'annule pas.
 
 ## Licence
 

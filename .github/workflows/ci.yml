@@ -33,6 +33,27 @@ jobs:
       - name: Aucune dépendance hors bibliothèque standard
         run: python -I axeos_cockpit.py --version
 
+  soutien:
+    # Adresses de don identiques à celles du dernier tag de commun-crypto (axeos D-037)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Dernier tag de commun-crypto
+        run: |
+          tag=$(git ls-remote --tags --sort=-v:refname https://github.com/Patart50/commun-crypto 'v*' \
+                | grep -v '\^{}' | head -1 | sed 's|.*refs/tags/||')
+          test -n "$tag"
+          echo "commun-crypto $tag"
+          git clone --quiet --depth 1 --branch "$tag" https://github.com/Patart50/commun-crypto "$RUNNER_TEMP/commun"
+      - run: pip install "pytest>=8"
+      - run: pytest -q tests/test_soutien.py -rs
+        env:
+          COMMUN_SUPPORT_TS: ${{ runner.temp }}/commun/src/support.ts
+
   docker:
     runs-on: ubuntu-latest
     steps:

@@ -7,6 +7,7 @@ import {
   $, h, fill, nf0, nf1, nf2, api, announce, fmtHashrate, fmtAgo, fmtDiff,
 } from './util.js';
 import { DetailPage, installContextMenu, textColor } from './detail.js';
+import { renderSupport } from './apropos.js';
 
 const REFRESH_MS = 5000;
 const THEMES = ['dark', 'light'];
@@ -116,7 +117,7 @@ $('theme-toggle').addEventListener('click', () => {
 // Vue d'ensemble, un onglet par mineur, Pools, Paramétrage. Les onglets des mineurs
 // partagent le panneau #panel-miner, rempli selon le mineur choisi.
 let tabsKey = null;
-const PANELS = ['panel-overview', 'panel-cumul', 'panel-miner', 'panel-pools', 'panel-setup'];
+const PANELS = ['panel-overview', 'panel-cumul', 'panel-miner', 'panel-pools', 'panel-setup', 'panel-about'];
 
 function tabDefs() {
   const miners = state.data ? state.data.miners : [];
@@ -126,6 +127,7 @@ function tabDefs() {
     ...miners.map((m) => ({ id: `tab-m-${m.id}`, label: m.name, panel: 'panel-miner', miner: m.id })),
     { id: 'tab-pools', label: 'Pools', panel: 'panel-pools' },
     { id: 'tab-setup', label: 'Paramétrage', panel: 'panel-setup' },
+    { id: 'tab-about', label: 'À propos', panel: 'panel-about' },
   ];
 }
 
@@ -180,6 +182,13 @@ $('tablist').addEventListener('keydown', (e) => {
   }
 });
 $('goto-setup').addEventListener('click', () => selectTab('tab-setup', true));
+renderSupport($('support-box'));
+$('footer-support').addEventListener('click', (e) => {
+  e.preventDefault();
+  selectTab('tab-about');
+  $('soutien').focus();
+  $('soutien').scrollIntoView({ block: 'start' });
+});
 $('skip-link').addEventListener('click', (e) => {
   e.preventDefault();
   $('contenu').focus();
@@ -1397,6 +1406,7 @@ async function refresh() {
   renderPoolList();
   renderMinerList();
   renderSettings();
+  renderGroupSwitch();
   if (currentMinerId()) renderMinerPanel();
   renderCumul();
   renderGlobalHist();
@@ -1446,3 +1456,101 @@ setInterval(() => {
   for (const c of overviewCards.values()) c.tick();
   if (headCard) headCard.card.tick();
 }, 1000);
+
+// ---------- bascule groupée (J7) ----------
+// Reconstruit seulement quand les mineurs ou les pools changent : les cases cochées restent.
+let groupKey = null;
+
+function renderGroupSwitch() {
+  const { miners } = state.data;
+  const list = pools();
+  $('group-switch').classList.toggle('hidden', miners.length < 2 || !list.length);
+  const key = JSON.stringify([miners.map((m) => [m.id, m.name, m.pool_used, Boolean(m.status && m.status.online)]),
+    list.map((p) => [p.id, p.name, p.coin, p.mode])]);
+  if (key === groupKey) return;
+  const checked = new Set([...document.querySelectorAll('#group-miners input:checked')].map((i) => i.value));
+  const primary = $('group-primary').value;
+  const fallback = $('group-fallback').value;
+  groupKey = key;
+  fill($('group-miners'), miners.map((m) => {
+    const online = Boolean(m.status && m.status.online);
+    const p = poolById(m.pool_used);
+    return h('label', { class: `check${online ? '' : ' off'}` },
+      h('input', { type: 'checkbox', value: m.id, checked: checked.has(m.id) || null, disabled: online ? null : true }),
+      h('span', {}, h('strong', {}, m.name), ' ', h('span', { class: 'muted' },
+        online ? `— ${p ? p.name : 'pool inconnu'}` : '— hors ligne')));
+  }));
+  const option = (p) => h('option', { value: p.id }, `${p.name} — ${p.coin} · ${p.mode === 'solo' ? 'Solo' : 'Partagé'}`);
+  fill($('group-primary'), list.map(option));
+  fill($('group-fallback'), h('option', { value: '' }, 'Ne pas changer'), list.map(option));
+  if (list.some((p) => p.id === primary)) $('group-primary').value = primary;
+  if (list.some((p) => p.id === fallback)) $('group-fallback').value = fallback;
+}
+
+$('group-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  showError('group-error', '');
+  const ids = [...document.querySelectorAll('#group-miners input:checked')].map((i) => i.value);
+  const p = poolById($('group-primary').value);
+  const f = poolById($('group-fallback').value);
+  if (!ids.length) return showError('group-error', 'Cochez au moins un mineur.');
+  if (!p) return showError('group-error', 'Choisissez le pool principal.');
+  const names = ids.map((id) => (minerById(id) || {}).name).join(', ');
+  if (!window.confirm(`Basculer ${ids.length} mineur(s) sur « ${p.name} »${f ? `, secours « ${f.name} »` : ''} ?\n\n${names}\n\nChacun redémarre : environ 30 s sans miner.`)) return;
+  $('btn-group-apply').disabled = true;
+  fill($('group-results'), h('li', { class: 'muted' }, 'Envoi en cours…'));
+  try {
+    const r = await api('/api/apply-group', { method: 'POST', body: { miners: ids, primary: p.id, fallback: f ? f.id : null } });
+    fill($('group-results'), r.results.map((x) => h('li', { class: x.ok ? 'ok' : 'ko' },
+      x.ok ? `✓ ${x.name} : configuration envoyée, redémarrage en cours.` : `✕ ${x.name} : ${x.error}`)));
+    announce(`Bascule groupée : ${r.ok} mineur(s) sur ${r.total} reconfiguré(s).`);
+    await refresh();
+  } catch (err) {
+    fill($('group-results'));
+    showError('group-error', err.message);
+  } finally {
+    $('btn-group-apply').disabled = false;
+  }
+});
+
+// ---------- import / export des pools (J7) ----------
+$('btn-pools-export').addEventListener('click', async () => {
+  try {
+    const data = await api('/api/pools/export');
+    const blob = new Blob([`${JSON.stringify(data, null, 2)}\n`], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = h('a', { href: url, download: `axeos-cockpit-pools-${new Date().toISOString().slice(0, 10)}.json` });
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    fill($('pools-transfer-result'), h('p', { class: 'ok' }, `${data.pools.length} pool(s) exporté(s).`));
+  } catch (err) {
+    fill($('pools-transfer-result'), h('p', { class: 'error' }, `Export impossible : ${err.message}`));
+  }
+});
+
+$('btn-pools-import').addEventListener('click', () => $('pools-file').click());
+$('pools-file').addEventListener('change', async () => {
+  const file = $('pools-file').files[0];
+  $('pools-file').value = '';
+  if (!file) return;
+  let data;
+  try {
+    data = JSON.parse(await file.text());
+  } catch {
+    fill($('pools-transfer-result'), h('p', { class: 'error' }, 'Fichier illisible : ce n’est pas un JSON valide.'));
+    return;
+  }
+  try {
+    const r = await api('/api/pools/import', { method: 'POST', body: data });
+    fill($('pools-transfer-result'),
+      h('p', { class: r.added.length ? 'ok' : 'muted' }, `${r.added.length} pool(s) ajouté(s)${r.added.length ? ` : ${r.added.join(', ')}` : ''}.`),
+      r.skipped.length ? h('ul', { class: 'small' }, r.skipped.map((x) => h('li', {}, `Ignoré — ${x.name} : ${x.reason}`))) : null,
+      r.warnings.length ? h('ul', { class: 'small warn' }, r.warnings.map((w) => h('li', {}, w))) : null);
+    announce(`${r.added.length} pool(s) importé(s).`);
+    await refresh();
+  } catch (err) {
+    fill($('pools-transfer-result'), h('p', { class: 'error' }, `Import impossible : ${err.message}`));
+  }
+});

@@ -2,6 +2,18 @@
 
 Format : [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), versions [SemVer](https://semver.org/lang/fr/).
 
+## [0.7.0] — Bascule groupée, import/export des pools, À propos et soutien
+
+### Ajouté
+- **Bascule groupée** (Vue d'ensemble, SPEC § 7, D-037) : cocher plusieurs mineurs, choisir un pool principal et un secours ; chaque mineur reçoit sa config avec son propre worker puis redémarre, l'un après l'autre. Résultat par mineur ; un mineur hors ligne ou sans secours est signalé sans bloquer les autres. API : `POST /api/apply-group`.
+- **Import / export des pools** (onglet Pools) : fichier JSON `axeos-cockpit-pools-AAAA-MM-JJ.json`, sans identifiants internes ; à l'import, chaque fiche est revalidée et les doublons (même hôte, port et compte) sont ignorés. L'export contient les comptes et mots de passe des pools : l'interface le signale. API : `GET /api/pools/export`, `POST /api/pools/import`.
+- **Onglet « À propos »** : ce que fait le cockpit, confidentialité, limites, et section **Auteur et soutien** (GitHub Sponsors, adresses de don Bitcoin et EVM avec QR codes générés dans la page, bouton de copie). Le lien « Soutenir le projet » du pied de page y mène.
+- Modèle d'issue **« Nouveau format de stats de pool »** (guide F12, exemple JSON anonymisé).
+- CI : job `soutien` qui compare les adresses de don au dernier tag de commun-crypto.
+
+### Modifié
+- Carte d'un mineur hors ligne : désaturée et bordure en tirets au lieu d'être transparente (le texte gardait un contraste insuffisant).
+
 ## [0.6.1] — Stats du site du pool, accès direct aux mineurs
 
 ### Ajouté

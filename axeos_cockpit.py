@@ -39,7 +39,7 @@ from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
-__version__ = "0.6.1"
+__version__ = "0.7.0"
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8090
@@ -1866,6 +1866,73 @@ class Cockpit:
         return 200, {"deleted": pid}
 
     # ---------- bascule ----------
+    # ---------- import / export des pools (J7) ----------
+    def export_pools(self) -> dict:
+        """Fiches de pools, pour les sauvegarder ou les reprendre sur une autre machine.
+        Contient comptes, adresses et mots de passe stratum : à garder pour soi."""
+        with self.lock:
+            pools = [{k: v for k, v in p.items() if k != "id"} for p in self.config["pools"]]
+        return {"format": "axeos-cockpit/pools", "version": 1, "app_version": __version__,
+                "exported_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "pools": pools}
+
+    def import_pools(self, data: Any) -> tuple[int, dict]:
+        """Ajoute les fiches d'un export. Chaque fiche est revalidée comme une saisie ; une fiche
+        déjà présente (même hôte, port et compte) ou invalide est ignorée, avec sa raison."""
+        items = data.get("pools") if isinstance(data, dict) else data
+        if isinstance(data, dict) and data.get("format") not in (None, "axeos-cockpit/pools"):
+            return 400, {"error": "Ce fichier n'est pas un export de pools d'axeos-cockpit."}
+        if not isinstance(items, list) or not items:
+            return 400, {"error": "Aucune fiche de pool dans ce fichier."}
+        added, skipped, warnings = [], [], []
+        for i, item in enumerate(items[:MAX_POOLS], 1):
+            label = str(item.get("name") or f"fiche {i}") if isinstance(item, dict) else f"fiche {i}"
+            if isinstance(item, dict):
+                item = {k: v for k, v in item.items() if k != "id"}    # un nouvel identifiant à chaque import
+            p, err, warns = validate_pool(item)
+            if err:
+                skipped.append({"name": label, "reason": err})
+                continue
+            with self.lock:
+                if len(self.config["pools"]) >= MAX_POOLS:
+                    skipped.append({"name": label, "reason": f"{MAX_POOLS} pools au maximum."})
+                    continue
+                conflict = self._pool_conflict(p)
+                if conflict:
+                    skipped.append({"name": label, "reason": "déjà dans la liste (même hôte, port et compte)."})
+                    continue
+                while any(x["id"] == p["id"] for x in self.config["pools"]):
+                    p["id"] = secrets.token_hex(4)
+                self.config["pools"].append(p)
+            added.append(p["name"])
+            warnings += [f"{p['name']} : {w}" for w in warns]
+        if len(items) > MAX_POOLS:
+            skipped.append({"name": "…", "reason": f"fichier tronqué à {MAX_POOLS} fiches."})
+        if added:
+            with self.lock:
+                self._save()
+        return 200, {"added": added, "skipped": skipped, "warnings": warnings}
+
+    # ---------- bascule groupée (J7) ----------
+    def apply_group(self, data: Any) -> tuple[int, dict]:
+        """Même pool sur plusieurs mineurs : une bascule par mineur, l'une après l'autre (SPEC § 4).
+        Un échec n'arrête pas les suivantes ; chaque mineur a son résultat."""
+        if not isinstance(data, dict):
+            return 400, {"error": "Corps JSON invalide."}
+        ids = data.get("miners")
+        if not isinstance(ids, list) or not ids or len(ids) > MAX_MINERS or len(set(map(str, ids))) != len(ids):
+            return 400, {"error": "Cochez au moins un mineur (chacun une seule fois)."}
+        if not self.find_pool(str(data.get("primary") or "")):
+            return 400, {"error": "Choisissez le pool principal."}
+        results = []
+        for mid in map(str, ids):
+            m = self.find(mid)
+            status, out = self.apply(mid, {"primary": data.get("primary"), "fallback": data.get("fallback")})
+            results.append({"id": mid, "name": m["name"] if m else mid, "ok": status == 202,
+                            "error": out.get("error"), "switch": out.get("switch")})
+        ok = sum(r["ok"] for r in results)
+        print(f"[BASCULE] Groupée : {ok}/{len(results)} mineur(s) reconfiguré(s)")
+        return 200, {"results": results, "ok": ok, "total": len(results)}
+
     def apply(self, mid: str, data: Any) -> tuple[int, dict]:
         """Envoie le pool principal (et, si demandé, le pool de secours) au mineur, puis le
         redémarre. Seul un mineur déclaré peut être reconfiguré (axeos D-006)."""
@@ -2151,6 +2218,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path.startswith("/api/"):
             if not self._token_ok():
                 return
+            if path == "/api/pools/export":
+                return self._json(200, self.cockpit.export_pools())
             if path == "/api/state":
                 return self._json(200, self.cockpit.state())
             if path == "/api/history":
@@ -2194,6 +2263,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             status, out = c.delete_miner(m.group(1), purge_history=purge)
         elif method == "POST" and am:
             status, out = c.apply(am.group(1), data)
+        elif method == "POST" and path == "/api/pools/import":
+            status, out = c.import_pools(data)
+        elif method == "POST" and path == "/api/apply-group":
+            status, out = c.apply_group(data)
         elif method == "POST" and path == "/api/pools":
             status, out = c.add_pool(data)
         elif method == "PUT" and pm:
