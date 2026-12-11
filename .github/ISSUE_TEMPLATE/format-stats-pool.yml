@@ -1,0 +1,56 @@
+name: Nouveau format de stats de pool
+description: Demander que le cockpit sache lire les stats d'un pool qui n'est pas encore reconnu.
+title: "Format de stats : <nom du pool>"
+labels: ["format de stats"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Merci ! Chaque site de pool renvoie ses stats dans un format différent : avec un exemple réel, le format peut être ajouté au cockpit.
+        **N'écrivez jamais votre adresse, votre compte ni votre mot de passe en clair** : remplacez-les par `ADRESSE`, `COMPTE`, `MOTDEPASSE`.
+  - type: input
+    id: pool
+    attributes:
+      label: Pool
+      description: Nom du pool et adresse de son site.
+      placeholder: "Exemple Pool — https://pool.example.org"
+    validations:
+      required: true
+  - type: input
+    id: url
+    attributes:
+      label: URL des stats (avec ADRESSE à la place de votre adresse)
+      description: |
+        Pour la trouver : ouvrez la page de vos stats sur le site du pool, puis F12 → onglet Réseau (Network) → filtre « Fetch/XHR » → rechargez la page → cliquez sur la requête dont la réponse contient vos chiffres → copiez son URL.
+      placeholder: "https://pool.example.org/api/miner/ADRESSE"
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Type de pool
+      options:
+        - Solo
+        - Partagé
+    validations:
+      required: true
+  - type: textarea
+    id: json
+    attributes:
+      label: Exemple de réponse JSON (anonymisée)
+      description: Dans F12, onglet « Réponse » (Response) de la même requête. Remplacez adresse, compte et noms de workers.
+      render: json
+    validations:
+      required: true
+  - type: textarea
+    id: utile
+    attributes:
+      label: Ce que vous aimeriez voir dans le cockpit
+      description: Par exemple hashrate du pool, solde, paiements, part estimée, blocs trouvés…
+  - type: checkboxes
+    id: verif
+    attributes:
+      label: Vérification
+      options:
+        - label: J'ai retiré mon adresse, mon compte et tout mot de passe de cet exemple.
+          required: true

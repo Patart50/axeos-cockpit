@@ -1,6 +1,6 @@
 # axeos-cockpit — Spécification v0.2
 
-État au 11 déc. 2026 : v0.6.1 fusionnée (J0 à J6 livrés, § 1 à § 19). Reste J7 et J8 avant la v1.0.0. Un seul poste (axeos D-019). Décisions confirmées le 10 déc. 2026 (axeos D-032).
+État au 11 déc. 2026 : v0.7.0 en PR (J0 à J7 livrés, § 1 à § 19). Reste J8 avant la v1.0.0. Un seul poste (axeos D-019). Décisions confirmées le 10 déc. 2026 (axeos D-032).
 
 ## 1. Objet
 
@@ -98,7 +98,7 @@ Testé en v1 au minimum sur un LuckyMiner LV07 Pro. Tableau « Testé sur » dan
 - **J4** — livré (v0.6.1) : stats du site du pool (§ 16).
 - **J5** — livré (v0.6.0) : flux de logs, visualiseur des résolutions ASIC, meilleure share, blocs trouvés, console (§ 17, § 19).
 - **J6** — livré (v0.6.0) : rentabilité et espérance de bloc (§ 18, § 19).
-- **J7** — bascule groupée, import/export JSON des pools, page « À propos et limites » avec auteur, soutien, adresses de don et QR codes.
+- **J7** — livré (v0.7.0, D-037) : bascule groupée, import/export JSON des pools, page « À propos et limites » avec auteur, soutien, adresses de don et QR codes.
 - **J8** — relecture, README, v1.0.0.
 
 ## 13. Historique (SQLite)
