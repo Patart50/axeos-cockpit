@@ -30,6 +30,7 @@ J8 : relecture complète, README (captures, « Testé sur »), puis tag `v1.0.0`
 ## Points d'attention
 
 - Adresses de don : modifier uniquement dans commun-crypto, puis recopier dans `static/support.js` ; le job CI `soutien` échoue tant que les deux diffèrent.
+- `static/vendor/` est en `-text` dans `.gitattributes` : sans cela, Git sous Windows convertit les fins de ligne et l'empreinte SHA-256 de `qrcode.js` ne correspond plus (trouvé par la CI Windows).
 
 - Le cockpit privé d'origine (`luckyminer_ui` dans les docs du Project) contient l'adresse, l'IP et le worker d'Arnaud : ne rien en recopier.
 - Le firmware LuckyMiner renvoie `minerModel` (« LV07 Pro ») et `version` (« 1.0.0 », version LuckyMiner, pas AxeOS) ; un Bitaxe renvoie `deviceModel`. `hashRate` est en GH/s.
