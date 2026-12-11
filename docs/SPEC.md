@@ -1,6 +1,6 @@
 # axeos-cockpit — Spécification v0.2
 
-État : v0.2 proposée le 10 déc. 2026, après l'essai de J2 par Arnaud : ajoute l'historique SQLite, les graphiques, les stats de pool, la meilleure share, les blocs trouvés et la rentabilité (§ 13 à § 18). v0.1 (J0 à J2) livrée et fusionnée ; J3 en relecture. Un seul poste (axeos D-019). Décisions confirmées le 10 déc. 2026 (axeos D-032).
+État au 11 déc. 2026 : v0.6.1 fusionnée (J0 à J6 livrés, § 1 à § 19). Reste J7 et J8 avant la v1.0.0. Un seul poste (axeos D-019). Décisions confirmées le 10 déc. 2026 (axeos D-032).
 
 ## 1. Objet
 
@@ -94,10 +94,10 @@ Testé en v1 au minimum sur un LuckyMiner LV07 Pro. Tableau « Testé sur » dan
 ## 12. Jalons
 
 - **J0 à J2** — livrés (v0.3.0) : serveur, sécurité, paramétrage, Docker, raccourcis, bouton Arrêter, pools Solo / Partagé, onglet par mineur, bascule, pool de secours.
-- **J3** — historique SQLite et graphiques (§ 13, § 14), cumul par pool dans la Vue d'ensemble (§ 15).
-- **J4** — stats de pool (§ 16).
-- **J5** — flux de logs du mineur, meilleure share et blocs trouvés (§ 17).
-- **J6** — rentabilité (§ 18).
+- **J3** — livré (v0.4.0, v0.4.1 design cockpit, v0.5.0 onglet Cumul et consommation) : historique SQLite et graphiques (§ 13, § 14), cumuls (§ 15).
+- **J4** — livré (v0.6.1) : stats du site du pool (§ 16).
+- **J5** — livré (v0.6.0) : flux de logs, visualiseur des résolutions ASIC, meilleure share, blocs trouvés, console (§ 17, § 19).
+- **J6** — livré (v0.6.0) : rentabilité et espérance de bloc (§ 18, § 19).
 - **J7** — bascule groupée, import/export JSON des pools, page « À propos et limites » avec auteur, soutien, adresses de don et QR codes.
 - **J8** — relecture, README, v1.0.0.
 
