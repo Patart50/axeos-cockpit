@@ -1,14 +1,14 @@
-# axeos-cockpit — Spécification v0.2
+# axeos-cockpit — Spécification v1.0
 
-État au 11 déc. 2026 : v0.7.0 en PR (J0 à J7 livrés, § 1 à § 19). Reste J8 avant la v1.0.0. Un seul poste (axeos D-019). Décisions confirmées le 10 déc. 2026 (axeos D-032).
+État au 11 déc. 2026 : v1.0.0 en PR (J0 à J8 livrés, § 1 à § 19), tag à poser par Arnaud. Un seul poste (axeos D-019). Décisions confirmées le 10 déc. 2026 (axeos D-032).
 
 ## 1. Objet
 
-Interface locale pour gérer **les pools de plusieurs mineurs AxeOS** (Bitaxe, NerdQaxe, LuckyMiner, et tout firmware dérivé d'ESP-Miner) depuis une seule page : voir sur quel pool est chaque mineur, basculer en un clic, régler le pool de secours.
+Interface locale pour **gérer et surveiller plusieurs mineurs AxeOS** (Bitaxe, NerdQaxe, LuckyMiner, et tout firmware dérivé d'ESP-Miner) depuis une seule page : sur quel pool est chaque mineur, bascule en un clic (seul ou en groupe), pool de secours, instruments en direct, historique, stats de pool, blocs trouvés et rentabilité.
 
-Version simplifiée d'un cockpit privé pour LuckyMiner LV07 Pro, repartie de zéro : aucun code ni aucune donnée de ce cockpit n'est recopié tel quel.
+Version publique d'un cockpit privé pour LuckyMiner LV07 Pro, dont elle reprend le design et la page (axeos D-034, D-036), réécrite sans aucune donnée réelle (axeos D-005).
 
-Hors périmètre v1 (révisé en v0.2, axeos D-025) : nœud RPC, merged mining, console de logs, graphique des résolutions ASIC, réglages matériels (fréquence, tension, ventilateur). Les stats de pool, l'historique, les blocs trouvés et la rentabilité entrent dans le périmètre (§ 13 à § 18).
+Hors périmètre v1 (axeos D-025, D-036) : nœud RPC (un « bloc » n'est donc pas vérifié sur la chaîne), merged mining, réglages matériels (fréquence, tension, ventilateur), accès depuis un autre poste du réseau (axeos D-019).
 
 ## 2. Utilisateurs
 
@@ -22,7 +22,7 @@ Mineur particulier avec 1 à 20 machines AxeOS sur son réseau local. Sait trouv
 - Configuration dans `config.json` à côté du script (ou `--config <chemin>`), jamais versionné (axeos D-018).
 - Lancement par raccourci (`--raccourci`, ou fichiers de `lanceurs/`) et arrêt par le bouton « ✕ Arrêter » de la page (axeos D-017). Relancer un cockpit déjà ouvert rouvre la page.
 - Variante Docker : image non root en lecture seule, port publié sur 127.0.0.1, configuration dans le volume `/data`, pas de bouton « Arrêter » (axeos D-016).
-- Aucun appel hors du réseau local, aucune télémétrie, aucun CDN.
+- Aucune télémétrie, aucun CDN. Appels vers Internet seulement à la demande de l'utilisateur et signalés : stats d'un pool dont l'URL est saisie ou importée, cours si « Cours en ligne » est coché (désactivé par défaut) (axeos D-030, D-037).
 
 ## 4. Écrans (onglets)
 
@@ -31,12 +31,16 @@ Mineur particulier avec 1 à 20 machines AxeOS sur son réseau local. Sait trouv
    - Bouton « Tester » : lit `/api/system/info` (axeos D-013), affiche modèle (`minerModel` ou `deviceModel`, `ASICModel`, `boardVersion`), version du firmware, hashrate, pool actuel et pool de secours. Le mineur n'est enregistré qu'après un test réussi ou une confirmation explicite.
    - Proposer d'importer le pool actuel du mineur dans la liste des pools s'il n'y est pas.
    - Modifier, supprimer, réordonner les mineurs.
-2. **Vue d'ensemble** — une carte par mineur, **regroupées par asset** (coin du pool détecté ; « Pool inconnu » sinon). Par carte : nom, en ligne ou non, hashrate, shares OK / rejetées, pool principal (badge Solo / Partagé), pool de secours, pool réellement utilisé (principal ou secours).
-3. **Un onglet par mineur** — détail du mineur, choix du pool principal et du pool de secours parmi la liste, bouton « Appliquer » (confirmation, puis redémarrage et suivi).
-4. **Pools** — liste, ajout, modification, suppression, import et export JSON.
-5. **À propos et limites** — mode d'emploi court, compatibilité, sécurité, section « Auteur et soutien ».
+   - Prix du kWh (§ 18). « Cours en ligne » se coche dans le bloc Rentabilité.
+2. **Vue d'ensemble** — panneau de consommation électrique (parc et mineur par mineur, § 15), bascule groupée, puis une carte vivante par mineur, **regroupées par pool réellement utilisé** (axeos D-028 ; « Pool inconnu » sinon), et l'historique global du parc en bas.
+3. **Cumul** — la page d'un mineur additionnée, en sous-onglets parc / asset / pool (§ 15, axeos D-035, D-036).
+4. **Un onglet par mineur** — page du cockpit d'origine (§ 19, axeos D-036) ; configuration (pool principal et secours, « Appliquer » avec confirmation, redémarrage et suivi) dans une fenêtre ouverte par ⚙ ou par le clic droit.
+5. **Pools** — liste, ajout, modification, suppression, stats du site du pool (§ 16), import et export JSON.
+6. **À propos et limites** — ce que fait le cockpit, confidentialité, limites, section « Auteur et soutien » (axeos D-011, D-037).
 
-Bascule groupée : depuis la vue d'ensemble, appliquer un même pool à plusieurs mineurs cochés (un PATCH et un redémarrage par mineur, l'un après l'autre).
+Bascule groupée (axeos D-037) : depuis la vue d'ensemble, appliquer un même pool principal (et un secours) à plusieurs mineurs cochés ; une bascule par mineur selon § 7, l'une après l'autre, un résultat par mineur, un échec n'arrête pas les suivantes.
+
+Import / export des pools (axeos D-037) : fichier JSON `axeos-cockpit/pools` version 1, sans identifiant interne. À l'import, chaque fiche est revalidée comme une saisie, les doublons (hôte + port + compte) sont ignorés, une fiche avec URL de stats est signalée (appel Internet). L'export contient comptes et mots de passe stratum : averti dans l'interface.
 
 ## 5. Pools : solo et partagé
 
@@ -70,24 +74,24 @@ AxeOS expose `fallbackStratumURL`, `fallbackStratumPort`, `fallbackStratumUser` 
 Le serveur peut reconfigurer des mineurs : une page web malveillante ouverte dans le même navigateur ne doit pas pouvoir rediriger le hashrate vers une autre adresse (axeos D-007).
 
 - Écoute sur `127.0.0.1` par défaut ; `--host 0.0.0.0` possible avec avertissement au démarrage.
-- Toute requête qui modifie quelque chose exige un jeton aléatoire généré au démarrage, injecté dans la page, envoyé en en-tête `X-Cockpit-Token` ; refus sinon.
-- En-tête `Host` vérifié (protection contre le DNS rebinding) ; pas d'en-têtes CORS.
+- Toute requête de l'API (lecture comprise) exige un jeton aléatoire généré au démarrage, injecté dans la page, envoyé en en-tête `X-Cockpit-Token` ; refus sinon.
+- En-tête `Host` vérifié (localhost ou IP littérale sur le port du serveur : protection contre le DNS rebinding) ; `Origin` vérifié sur les écritures ; pas d'en-têtes CORS ; corps limité à 64 Ko.
 - Relais limité aux IP déclarées et aux routes AxeOS utiles (`/api/system/info`, `PATCH /api/system`, `POST /api/system/restart`).
 - `config.json` écrit en mode 600 ; mot de passe stratum jamais journalisé.
 - CSP stricte sur la page : `default-src 'self'`, aucun script inline.
 
 ## 9. Interface
 
-Français, thème clair et sombre (tokens de `commun-crypto/theme.css`, polices embarquées), WCAG 2 AA, utilisable au clavier, sans build (HTML + CSS + JS modules natifs). Pied de page : « Créé par Arnaud (Patart50) · Soutenir le projet ». Adresses de don et QR codes : voir axeos D-011.
+Français, identité « cockpit » (thème sombre par défaut, variante claire, axeos D-034), polices embarquées, WCAG 2 AA dans les deux thèmes, utilisable au clavier, `prefers-reduced-motion` respecté, sans build (HTML + CSS + JS modules natifs). Pied de page : « Créé par Arnaud (Patart50) · Soutenir le projet », le lien mène à la section « Auteur et soutien ». Adresses de don et QR codes générés dans la page : axeos D-011, D-037.
 
 ## 10. Compatibilité
 
-Testé en v1 au minimum sur un LuckyMiner LV07 Pro. Tableau « Testé sur » dans le README (modèle, version AxeOS, testeur), complété par les retours. Les champs absents d'un firmware sont gérés comme « non disponible », jamais comme une erreur bloquante.
+Testé en v1 sur un LuckyMiner LV07 Pro (firmware LuckyMiner 1.0.0, chez Arnaud). Tableau « Testé sur » dans le README (modèle, version AxeOS, testeur), complété par les retours. Les champs absents d'un firmware sont gérés comme « non disponible », jamais comme une erreur bloquante.
 
 ## 11. Qualité
 
 - Tests pytest (dépendance de développement seulement) : validation des fiches, contrôle d'adresse BTC, détection, construction du PATCH, jeton, filtre `Host`, relais limité ; faux serveur AxeOS en local pour la bascule complète.
-- ruff ; CI GitHub Actions sur Python 3.10 à 3.13.
+- ruff ; CI GitHub Actions : Ubuntu sur Python 3.10 à 3.13, Windows et macOS sur 3.13, image Docker, comparaison des données de soutien au dernier tag de commun-crypto.
 - Vérification dans Chromium (axe-core) avant chaque PR.
 - Aucune IP, adresse ou nom de worker réel dans le dépôt : exemples en `192.0.2.x` (plage de documentation) et adresses de test.
 
@@ -99,7 +103,7 @@ Testé en v1 au minimum sur un LuckyMiner LV07 Pro. Tableau « Testé sur » dan
 - **J5** — livré (v0.6.0) : flux de logs, visualiseur des résolutions ASIC, meilleure share, blocs trouvés, console (§ 17, § 19).
 - **J6** — livré (v0.6.0) : rentabilité et espérance de bloc (§ 18, § 19).
 - **J7** — livré (v0.7.0, D-037) : bascule groupée, import/export JSON des pools, page « À propos et limites » avec auteur, soutien, adresses de don et QR codes.
-- **J8** — relecture, README, v1.0.0.
+- **J8** — livré (v1.0.0, axeos D-038) : relecture (serveur, SPEC), README avec captures et « Testé sur ».
 
 ## 13. Historique (SQLite)
 

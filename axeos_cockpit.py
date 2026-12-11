@@ -39,7 +39,7 @@ from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
-__version__ = "0.7.0"
+__version__ = "1.0.0"
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8090
@@ -1905,6 +1905,11 @@ class Cockpit:
                 self.config["pools"].append(p)
             added.append(p["name"])
             warnings += [f"{p['name']} : {w}" for w in warns]
+            if p.get("stats_url"):
+                # axeos D-030 : tout appel vers Internet est signalé, y compris quand il vient d'un fichier.
+                host = urllib.parse.urlsplit(p["stats_url"]).hostname or "?"
+                warnings.append(f"{p['name']} : ses stats seront lues sur {host} (appel Internet, toutes les "
+                                f"60 s au plus). Retirez l'URL de la fiche si vous ne connaissez pas ce site.")
         if len(items) > MAX_POOLS:
             skipped.append({"name": "…", "reason": f"fichier tronqué à {MAX_POOLS} fiches."})
         if added:

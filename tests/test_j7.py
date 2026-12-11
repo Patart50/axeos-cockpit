@@ -102,3 +102,10 @@ def test_group_switch_refusals(client):
     assert client.request("POST", "/api/apply-group", body=body, token=False)[0] == 403
     r = client.request("POST", "/api/apply-group", body={"miners": ["00000000"], "primary": p1})[1]
     assert r["results"][0]["error"] == "Mineur inconnu."
+
+
+def test_import_flags_internet_stats(client):
+    with_stats = pool(stats="ckpool", stats_url="https://stats.example.org/users/{address}")
+    r = client.request("POST", "/api/pools/import", body=[with_stats])[1]
+    assert r["added"] == ["Solo BTC"]
+    assert any("stats.example.org" in w and "Internet" in w for w in r["warnings"])

@@ -2,6 +2,15 @@
 
 Format : [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), versions [SemVer](https://semver.org/lang/fr/).
 
+## [1.0.0] — Première version stable
+
+### Ajouté
+- README réécrit pour la v1 : fonctions, principes, limites, guide F12 pour les stats de pool, tableau « Testé sur », captures faites sur des mineurs simulés (`docs/captures/`).
+- Import de pools : une fiche avec une URL de stats est signalée (son site sera lu sur Internet), comme pour une saisie (D-030).
+
+### Modifié
+- SPEC passée en v1.0 : objet, écrans, sécurité et interface décrivent ce qui est livré (D-038).
+
 ## [0.7.0] — Bascule groupée, import/export des pools, À propos et soutien
 
 ### Ajouté
