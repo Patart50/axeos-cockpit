@@ -1,5 +1,5 @@
 // Auteur et moyens de soutien (axeos D-011).
-// Données copiées telles quelles depuis commun-crypto, tag v1.2.0 (commit 6f11fbe), src/support.ts :
+// Données copiées telles quelles depuis commun-crypto, v1.3.1 (PR commun-crypto #6, commit ca49c90 ; QR = adresse seule, commun D-012), src/support.ts :
 // source unique du programme, toute modification d'adresse se fait là-bas puis se recopie ici.
 // La CI compare ce fichier au dernier tag de commun-crypto (tests/test_soutien.py).
 // Adresses dédiées aux dons, distinctes des wallets personnels de l'auteur.
@@ -18,7 +18,7 @@ export const DONATION_ADDRESSES = [
     label: 'Bitcoin',
     networks: 'Réseau Bitcoin uniquement (BTC)',
     address: 'bc1qd5j0yrrxp6wrk5ds0xne97hdrz5fvxjl8q22p4',
-    qr: 'bitcoin:bc1qd5j0yrrxp6wrk5ds0xne97hdrz5fvxjl8q22p4',
+    qr: 'bc1qd5j0yrrxp6wrk5ds0xne97hdrz5fvxjl8q22p4',
     warning: 'N’envoyez pas de BTC via Lightning ni de BTC « wrappés » sur un autre réseau.',
   },
   {

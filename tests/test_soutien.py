@@ -38,7 +38,8 @@ def test_addresses_are_valid():
     evm = re.search(r"address: '(0x[^']+)'", text).group(1)
     assert ac.is_btc_address(btc)
     assert re.fullmatch(r"0x[0-9a-fA-F]{40}", evm)
-    assert f"qr: 'bitcoin:{btc}'" in text and f"qr: '{evm}'" in text
+    # QR = adresse seule : un URI « bitcoin:… » est refusé par des wallets (commun D-012, axeos D-039).
+    assert f"qr: '{btc}'" in text and f"qr: '{evm}'" in text and "bitcoin:" not in text
 
 
 def test_no_surname_anywhere():
