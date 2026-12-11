@@ -1,24 +1,32 @@
 # axeos-cockpit — Passation
 
-Dernière mise à jour : 11 déc. 2026 (v0.6.1).
+Dernière mise à jour : 11 déc. 2026 (v0.6.1, après relecture du dépôt).
 
 ## État
 
-- J0 à J3 fusionnés (PR #1 à #8, v0.4.0) ; spec v0.2 fusionnée (PR #7) ; décisions toutes confirmées (D-032).
-- Après J3, Arnaud trouve l'interface austère (« on perd le côté fun… le but c'est de voir quelque chose de vivant ») et demande son design d'origine. J3 bis fusionné (PR #9, v0.4.1) : identité « cockpit » (D-034), carte vivante par mineur (jauge, anneaux, ventilateur, barre de puissance, chiffres animés), même carte en grand dans l'onglet du mineur. Vérifié dans Chromium : axe-core sans violation dans les deux thèmes, sur tous les onglets.
-- v0.5.0 en PR (branche `cockpit-design-cumul`) : mise en page plus fidèle au cockpit d'origine (en-tête en carte, quatre cartes d'instruments dans l'onglet d'un mineur), onglet Cumul (parc, asset, pool), panneau de consommation électrique et prix du kWh (D-035). axe-core sans violation dans les deux thèmes, à 1 440 et 390 px, sans débordement horizontal.
-- v0.6.0 (D-036, maquette validée par Arnaud) : page du cockpit d'origine dans l'onglet de chaque mineur et dans le Cumul (sous-onglets), flux de logs AxeOS lu côté serveur, visualiseur, stats de pool locales, rentabilité, blocs, console, clic droit, configuration en fenêtre, historique global. 164 tests, axe-core sans violation (2 thèmes, 1 440 et 390 px). Essai fait avec de faux mineurs : reste à valider sur le LV07 réel (format exact des lignes `asic_result` de son firmware).
-- v0.6.0 essayée par Arnaud sur son matériel : « tout fonctionne ». v0.6.1 : stats du site du pool (J4 complet), bouton « Ouvrir ↗ » en Vue d'ensemble, historique global en bas.
+- v0.6.1 fusionnée (PR #11) : J0 à J6 livrés. 164 tests, CI verte.
+  - v0.4.x : historique SQLite, graphiques, design « cockpit » (D-034).
+  - v0.5.0 (PR #10) : onglet Cumul (parc, asset, pool), consommation électrique et prix du kWh (D-035).
+  - v0.6.0 : page du cockpit d'origine dans l'onglet de chaque mineur et dans le Cumul : flux de logs AxeOS lu côté serveur, visualiseur des résolutions ASIC, stats de pool locales, rentabilité, blocs, console, clic droit, configuration en fenêtre (D-036). Essayée par Arnaud sur son matériel : « tout fonctionne ».
+  - v0.6.1 : stats du site du pool (CKPool, Public-Pool, Miningcore, Offchain, brut), bouton « Ouvrir ↗ », historique global en bas.
 - Un seul poste pour l'instant (D-019).
+- Les documents du Project étaient restés à la v0.4.1 : resynchronisés le 11 déc. 2026.
+
+## Reste avant la v1.0.0
+
+1. **Auteur et soutien (obligatoire du programme, D-011)** : page « À propos et limites » avec auteur, GitHub Sponsors, adresses de don et QR codes générés localement ; adresses copiées depuis `commun-crypto/src/support.ts` et comparées en CI au dernier tag. Pour l'instant, seul le pied de page existe.
+2. **Modèle d'issue** « Nouveau format de stats de pool » (SPEC § 16), avec un exemple de JSON anonymisé.
+3. **J7** : bascule groupée (même pool sur plusieurs mineurs cochés), import/export JSON des pools.
+4. **J8** : relecture, README (captures, « Testé sur » mis à jour avec le LV07 en direct), tag `v1.0.0`.
 
 ## À faire par Arnaud
 
-1. Essayer la branche de la PR sur le LV07 et dire si c'est assez vivant (prochaines pistes possibles : flux de logs en direct et visualiseur des shares de son cockpit, popup « bloc trouvé » avec confettis — voir J5).
-2. Fusionner la PR.
+1. Fusionner la PR de documentation (passation, état de la spec).
+2. Valider l'ordre de la suite : auteur et soutien d'abord, puis J7, puis J8.
 
 ## Ensuite (Claude)
 
-J4 : stats de pool (SPEC § 16, D-029, D-030), au style cockpit (bandeau partagé type Offchain avec compte à rebours) : champ « URL de stats » et format par fiche, formats CKPool, Public-Pool, Miningcore, Offchain, « Autre (affichage brut) », guide F12, modèle d'issue. Demander à Arnaud des exemples de JSON (anonymisés) de ses pools.
+Page « À propos et limites » avec auteur et soutien (QR codes locaux, comparaison CI des adresses), modèle d'issue, puis J7.
 
 ## Points d'attention
 
@@ -27,3 +35,4 @@ J4 : stats de pool (SPEC § 16, D-029, D-030), au style cockpit (bandeau partag�
 - Sous Windows, `SO_REUSEADDR` laisse deux serveurs partager un port : `CockpitServer` demande `SO_EXCLUSIVEADDRUSE` (trouvé par la CI Windows, qui restait bloquée).
 - Sous Windows, le raccourci passe par `pythonw` : aucune sortie console, les erreurs de démarrage (port pris par un autre logiciel) sont silencieuses.
 - Vérification navigateur : script Playwright + axe-core hors dépôt ; injecter axe par `page.evaluate` (la CSP bloque `add_script_tag`).
+- Les commits v0.5.0 à v0.6.1 viennent d'une autre session Claude : relire `docs/` du dépôt avant chaque reprise, c'est la source à jour.
