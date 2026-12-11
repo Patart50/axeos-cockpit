@@ -140,8 +140,11 @@ export class DetailPage {
     e.rejects = h('span', { class: 'rej-chips' });
     e.pool = h('section', { class: 'panel pool-block', 'aria-label': 'Pool' },
       h('div', { class: 'card-head' }, e.poolTitle,
-        h('button', { class: 'btn btn-small', type: 'button', onclick: () => this.refreshSlow() }, '↻ Rafraîchir')),
+        h('button', { class: 'btn btn-small', type: 'button', onclick: () => this.refreshSlow(true) }, '↻ Rafraîchir')),
+      e.poolErr = h('p', { class: 'error hidden', role: 'status' }),
+      e.offchain = h('div', { class: 'offchain-row hidden' }),
       e.poolKpis,
+      e.poolExtra = h('div', { class: 'pool-extra-row hidden' }),
       h('div', { class: 'hour-row' }, h('span', { class: 'hour-label' }, h('span', { class: 'dot dot-ok', 'aria-hidden': 'true' }),
         h('strong', {}, 'Meilleure share par heure · 24h'), h('span', { class: 'muted mono' }, ' (historique local)')), e.hours),
       h('p', { class: 'muted rej-row' }, 'Rejets 24h par motif : ', e.rejects));
@@ -659,10 +662,10 @@ export class DetailPage {
   }
 
   // ---------- bloc du pool, rentabilité, blocs ----------
-  async refreshSlow() {
+  async refreshSlow(force = false) {
     if (!this.query || this.root.closest('[hidden]')) return;
     const q = this.query;
-    const [ps, blk] = await Promise.allSettled([api(`/api/poolstats?${q}`), api(`/api/blocks?${q}`)]);
+    const [ps, blk] = await Promise.allSettled([api(`/api/poolstats?${q}${force ? '&refresh=1' : ''}`), api(`/api/blocks?${q}`)]);
     if (q !== this.query) return;
     if (ps.status === 'fulfilled') { this.stats = ps.value; this.renderPool(); }
     if (blk.status === 'fulfilled') { this.blocks = blk.value.blocks; this.renderBlocks(); }
@@ -673,7 +676,22 @@ export class DetailPage {
     const s = this.stats;
     const e = this.el;
     const sc = this.scope;
-    fill(e.poolTitle, h('h2', {}, sc.poolTitle || sc.title), sc.poolBadges || null, badge('Télémétrie locale', 'badge-muted mono'));
+    const x = s && s.external;
+    const d = (x && x.data) || {};
+    let srcBadge = badge('Télémétrie locale', 'badge-muted mono');
+    if (x) {
+      srcBadge = x.error ? badge('Erreur pool', 'badge-red mono') : badge(x.cached ? 'Cache 60s' : 'Direct', x.cached ? 'badge-muted mono' : 'badge-glow mono');
+    }
+    fill(e.poolTitle, h('h2', {}, sc.poolTitle || sc.title), sc.poolBadges ? sc.poolBadges.map((b) => b.cloneNode(true)) : null, srcBadge,
+      x ? h('span', { class: 'muted mono src-note' }, `Stats ${x.label} · ${x.host || ''}`) : null);
+    e.poolErr.textContent = x && x.error ? `${x.error} Les valeurs affichées sont celles mesurées par le cockpit.` : '';
+    e.poolErr.classList.toggle('hidden', !(x && x.error));
+    this.renderOffchain(d.offchain);
+    const extras = [...(d.workers !== null && d.workers !== undefined ? [{ label: 'Workers', value: d.workers }] : []),
+      ...(d.best_share ? [{ label: 'Meilleure share (pool)', value: fmtDiff(d.best_share) }] : []), ...(d.extra || [])];
+    fill(e.poolExtra, extras.map((it) => h('span', { class: 'chip' }, h('span', { class: 'muted' }, `${it.label} : `),
+      h('strong', { class: 'mono' }, typeof it.value === 'number' ? (Math.abs(it.value) >= 1e4 ? fmtDiff(it.value) : String(it.value).replace('.', ',')) : String(it.value)))));
+    e.poolExtra.classList.toggle('hidden', !extras.length);
     if (!s) return;
     const pct = s.best_24h && s.net_diff ? (s.best_24h / s.net_diff) * 100 : null;
     const prog = h('span', { class: 'progress', 'aria-hidden': 'true' }, h('span', { class: 'progress-fill' }));
@@ -687,8 +705,9 @@ export class DetailPage {
         h('div', { class: 'metric-title' }, h('span', {}, 'Difficulté réseau'), h('span', { class: 'metric-tag mono cyan' },
           pct !== null ? `${pct < 0.01 ? '< 0,01' : nf1.format(pct)} %` : '—')),
         h('div', { class: 'metric-big mono' }, s.net_diff ? fmtDiff(s.net_diff) : '—'), prog),
-      sub('Best ever', 'record', s.best_ever ? fmtDiff(s.best_ever) : '—', 'Record local (historique)', 'amber'),
-      sub('Hashrate', '1h / 24h', s.hashrate_1h ? fmtHashrate(s.hashrate_1h) : '—', `Moy. 24h : ${s.hashrate_24h ? fmtHashrate(s.hashrate_24h) : '—'}`),
+      sub('Best ever', 'record', s.best_ever ? fmtDiff(s.best_ever) : '—', x && !x.error ? `Record ${x.label} / local` : 'Record local (historique)', 'amber'),
+      sub('Hashrate', x && d.hashrate_1h ? `1h / 24h · ${x.label}` : '1h / 24h', fmtHashrate(d.hashrate_1h || s.hashrate_1h),
+        `Moy. 24h : ${fmtHashrate(d.hashrate_24h || s.hashrate_24h)}`),
       h('div', { class: 'subcard' }, h('div', { class: 'metric-title' }, h('span', {}, 'Dernière share'), h('span', { class: 'metric-tag mono' }, 'temps réel')),
         h('div', { class: 'metric-big mono glow-text' }, e.lastShare), h('div', { class: 'metric-sub mono' }, e.lastShareSub)));
     this.renderLastShare();
@@ -702,7 +721,49 @@ export class DetailPage {
     fill(e.rejects, s.rejects.length ? s.rejects.map((r) => badge(`${r.reason} × ${r.count}`, 'badge-red mono')) : badge('aucun', 'badge-muted'));
   }
 
+  // Pool partagé au prorata (format Offchain) : fenêtre de comptage, part réelle, sats projetés.
+  renderOffchain(o) {
+    const e = this.el;
+    e.offchainData = o || null;
+    e.offchain.classList.toggle('hidden', !o);
+    if (!o) return;
+    e.ocCountdown = h('div', { class: 'metric-big mono oc-count' }, '—');
+    const pct = o.share !== null && o.share !== undefined ? `${(o.share * 100).toFixed(4).replace('.', ',')} %` : '—';
+    const ok = o.projected_sats !== null && o.projected_sats >= o.min_sats && !o.excluded;
+    fill(e.offchain,
+      h('div', { class: 'subcard oc' }, h('div', { class: 'metric-title' }, h('span', { class: 'badge badge-oc' }, 'Pool partagé · prorata'),
+        h('span', { class: 'metric-tag mono' }, 'fenêtre')), e.ocCountdown,
+      h('div', { class: 'metric-sub mono' }, o.live_start && o.live_end ? `${dfmt.format(new Date(o.live_start * 1000))} → ${dfmt.format(new Date(o.live_end * 1000))}` : 'Fenêtre non communiquée')),
+      h('div', { class: 'subcard glow' }, h('div', { class: 'metric-title' }, h('span', {}, 'Ta part si le bloc tombait maintenant'),
+        badge(ok ? `≥ ${nf0.format(o.min_sats)} sats · payé dans la coinbase` : `< ${nf0.format(o.min_sats)} sats · sous le seuil`, ok ? 'badge-glow' : 'badge-amber')),
+      h('div', { class: 'metric-big mono' }, o.projected_sats !== null ? `${nf0.format(o.projected_sats)} sats` : '—'),
+      h('div', { class: 'metric-sub mono' }, `${pct} du travail cumulé${o.rank ? ` · rang ${o.rank}/${o.participants || '?'}` : ''}`)),
+      h('div', { class: 'subcard' }, h('div', { class: 'metric-title' }, h('span', {}, 'Bloc et espérance')),
+        h('div', { class: 'metric-big mono' }, o.p_block_left !== null && o.p_block_left !== undefined ? `${(o.p_block_left * 100).toFixed(2).replace('.', ',')} %` : '—'),
+        h('div', { class: 'metric-sub mono' }, [
+          'P(bloc d\'ici la fin)',
+          o.expected_sats !== null ? ` · espérance ≈ ${nf0.format(o.expected_sats)} sats` : '',
+          o.coinbase_sats ? ` · coinbase ${nf0.format(o.coinbase_sats)} sats` : '',
+          o.excluded ? ` · ⚠ exclu : ${o.excluded}` : ''].join(''))));
+    this.renderCountdown();
+  }
+
+  renderCountdown() {
+    const o = this.el.offchainData;
+    if (!o || !this.el.ocCountdown) return;
+    const now = this.nowServer();
+    const f = (sec) => `${Math.floor(sec / 3600)} h ${String(Math.floor((sec % 3600) / 60)).padStart(2, '0')} min ${String(Math.floor(sec % 60)).padStart(2, '0')} s`;
+    let t = 'Fenêtre non communiquée';
+    if (o.live_start && o.live_end) {
+      if (now < o.live_start) t = `Début dans ${f(o.live_start - now)}`;
+      else if (now <= o.live_end) t = `🔴 En direct — fin dans ${f(o.live_end - now)}`;
+      else t = '✅ Terminé';
+    }
+    this.el.ocCountdown.textContent = t;
+  }
+
   renderLastShare() {
+    this.renderCountdown();
     const s = this.stats;
     if (!s || !this.el.lastShare) return;
     const now = this.nowServer();

@@ -127,6 +127,7 @@ Testé en v1 au minimum sur un LuckyMiner LV07 Pro. Tableau « Testé sur » dan
 - L'URL se trouve avec les outils du navigateur : sur la page de stats du pool, F12 → onglet Réseau (Network) → filtre « Fetch/XHR » → recharger → la requête qui renvoie un JSON avec son adresse. Guide pas à pas dans l'onglet Pools et le README.
 - Un format non reconnu fait l'objet d'une issue GitHub (modèle « Nouveau format de stats de pool » avec un exemple de JSON anonymisé) ; il est intégré au fil des versions.
 - Appel réseau vers Internet, le premier du cockpit : uniquement pour les pools où l'utilisateur a saisi une URL, signalé dans la fiche, toutes les 60 s au plus, côté serveur, sans rien d'autre que ce que l'URL contient (axeos D-030). Les stats sont par compte : plusieurs mineurs sur le même pool y sont déjà cumulés.
+- Livré en v0.6.1 : CKPool (`/users/{address}`), Public-Pool (`/api/client/{address}`), Miningcore (URL du pool, puis `/miners/{address}`), Offchain (URL de base, puis `/address/{address}` et `/data.json`), « Autre » (24 premières valeurs numériques). Résumé commun : hashrate 1 h / 24 h, meilleure share et record, dernière share, workers, difficulté réseau, valeurs propres au format ; pour Offchain, fenêtre de comptage, part, sats projetés, rang, probabilité de bloc. Champ `external` de `/api/poolstats` ; `refresh=1` (bouton Rafraîchir) relit après 10 s.
 
 ## 17. Meilleure share et blocs trouvés
 
